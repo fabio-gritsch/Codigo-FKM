@@ -8,7 +8,7 @@ Gerados por `src/extrair_dados_bluefleet.py`, nomeados `Combustivel MMAA.xlsx` /
 
 | Arquivo | Colunas-chave | Observação |
 |---|---|---|
-| `Combustivel MMAA.xlsx` | Placa, Garagem, tipo de combustível (Diesel S10, Diesel S10 Aditivado, Diesel Aditivado, Gasolina Comum/Aditivada, Álcool Comum/Aditivado, Arla 32), Litragem, Valor, Estabelecimento, Estado, Cidade, hodômetro | Vem de `torre.vw_RelatorioFKM_Combustivel` (Postgres) |
+| `Combustivel MMAA.xlsx` | Placa, Garagem, tipo de combustível (Diesel S10, Diesel S10 Aditivado, Diesel Aditivado, Gasolina Comum/Aditivada, Álcool Comum/Aditivado, Arla 32), Litragem, Valor, Estabelecimento, Estado, Cidade, hodômetro | Vem de `torre_controle.torre__vw_relatoriofkm_combustivel` (Postgres) |
 | `Manutencao MMAA.xlsx` | Placa, FILIAL, ValorTotal, Natureza_Correta (3 categorias), GrupoDespesa (21 categorias), Tipo (7 categorias: corretiva, preventiva, sinistro, etc.) | Vem de `torre_vw_FechamentoManutencao` (SQL Server) |
 | `Frota MMAA.xlsx` | Placa, Grupo (Leve/Médio/Pesado/...), Modelo Original, Modelo Padrão, Modelo Simplificado | Vem de `dbo.Veiculos` (SQL Server) |
 
@@ -18,8 +18,8 @@ Gerados por `src/extrair_dados_bluefleet.py`, nomeados `Combustivel MMAA.xlsx` /
 |---|---|---|
 | `dados/mapa_frota.csv` | `tools/gerar_fkm_digital.py` | Lookup de Grupo/Modelo Padrão a partir do Modelo_Original de cada veículo |
 | `dados/mapa_modelo.csv` | `tools/gerar_fkm_digital.py` | Mesma finalidade, tabela auxiliar |
-| `dados/emails_filiais.csv` | **Nenhum script** — apenas referência manual | ⚠️ Não alimenta o envio real de e-mail. Ver [DEBITO_TECNICO_E_RISCOS.md #6](DEBITO_TECNICO_E_RISCOS.md#6-dadosemails_filiaiscsv-não-tem-nenhum-efeito-no-envio-real-de-e-mail) |
-| `ajustes_placas.csv` (raiz, opcional) | `src/filial_mapping.py` | Mecanismo de exceção carregado dinamicamente se o arquivo existir — hoje não existe no repositório |
+| `dados/emails_filiais.csv` | `src/enviar_emails.py` | Fonte dos destinatários e cópias do envio mensal |
+| ~~`ajustes_placas.csv`~~ (removido em 14/09/2026) | — | Não é mais lido. Injetava placas nas `EXCECOES_FORCADAS` sem aparecer no código e, com nome de filial fora do padrão, criava pastas de filial falsas. Exceção de placa agora se escreve só em `src/filial_mapping.py` (`EXCECOES_FORCADAS`, `EXCECOES_MANUTENCAO`, `EXCECOES_COMBUSTIVEL`), conferida contra `FILIAIS_VALIDAS` ao carregar |
 
 ## Saídas do pipeline
 
@@ -41,14 +41,15 @@ Gerados por `src/extrair_dados_bluefleet.py`, nomeados `Combustivel MMAA.xlsx` /
 | `torre_vw_FechamentoManutencao` | View com manutenção já fechada por natureza/filial. Definição "fonte" (pode estar desatualizada) em [`sql/Criacao - Relatorio Fechamento.sql`](../sql/Criacao%20-%20Relatorio%20Fechamento.sql) |
 | `dbo.LancamentosComNaturezas` | Lançamentos financeiros com natureza — usada para extrair "compra direta" de combustível fora da TruckPag |
 
-### PostgreSQL "DW Torre" (schema `torre`)
+### PostgreSQL BI — DW migrado (schema `torre_controle`)
+
+> O histórico da reconstrução anterior à migração foi preservado em [DW_TORRE_RECONSTRUCAO.md](DW_TORRE_RECONSTRUCAO.md).
 
 | Tabela/View | Papel |
 |---|---|
-| `torre.vw_RelatorioFKM_Combustivel` | Fonte do `Combustivel MMAA.xlsx` de entrada do pipeline por filial |
-| `torre.gold_truckpag_combustivel` | Combustível granular, só para a Torre executiva (PDFs) |
-| `torre.gold_truckpag_pedagio` | Pedágio granular, só para a Torre executiva |
-| `torre.email_gritsch_filiais` | **Fonte real** de destinatários de e-mail (`filial_operacional`, `email_destino`, `email_cc`, `ativo`, `id`) |
+| `torre_controle.torre__vw_relatoriofkm_combustivel` | Fonte do `Combustivel MMAA.xlsx` de entrada do pipeline por filial |
+| `torre_controle.torre__gold_truckpag_combustivel` | Combustível granular, só para a Torre executiva (PDFs) |
+| `torre_controle.torre__gold_truckpag_pedagio` | Pedágio granular, só para a Torre executiva |
 
 ## Glossário rápido
 

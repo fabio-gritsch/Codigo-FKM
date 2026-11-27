@@ -4,6 +4,7 @@ Configuração Automática e Baseada em YAML para Geração de FKMs
 
 import glob
 import os
+import unicodedata
 from datetime import datetime, timedelta
 
 import yaml
@@ -93,8 +94,16 @@ def obter_numero_mes():
 
 
 def obter_caminho_saida_filial(nome_filial):
+    # O nome lógico pode ter acento (SÃO), mas as pastas de fechamento usam
+    # códigos ASCII (SAO). Isso mantém o caminho estável entre Windows,
+    # automações e meses anteriores, sem alterar o nome exibido nos relatórios.
+    nome_sem_acento = "".join(
+        c
+        for c in unicodedata.normalize("NFD", str(nome_filial))
+        if unicodedata.category(c) != "Mn"
+    )
     nome_limpo = "".join(
-        c for c in str(nome_filial) if c.isalnum() or c in (" ", "_", "-")
+        c for c in nome_sem_acento if c.isalnum() or c in (" ", "_", "-")
     ).strip()
     return os.path.join(DIRETORIO_BASE_SAIDA, PASTA_PERIODO, nome_limpo)
 

@@ -12,19 +12,35 @@ regerar o PDF sem reconsultar os bancos.
 
 import os
 import pickle
+import re
 import unicodedata
 import warnings
 from datetime import datetime
 
 import pandas as pd
 
-from src.extrair_dados_bluefleet import obter_conexao_dw
+from src.extrair_dados_bluefleet import obter_conexao_dw, qualificar_objeto_dw
 from src.executar_frota import obter_conexao_bluefleet
+from src.filial_mapping import (
+    EXCECOES_COMBUSTIVEL_ATIVAS,
+    aplicar_excecoes_manutencao,
+    aplicar_filial_manutencao,
+    criar_contexto_filiais_banco,
+)
 
 warnings.filterwarnings("ignore", category=UserWarning)
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIR_CACHE = os.path.join(RAIZ, "dados", "cache")
+VERSAO_CACHE_FILIAL = "historico_id_v1"
+_CONTEXTO_FILIAIS_TORRE = None
+
+
+def _contexto_filiais_torre():
+    global _CONTEXTO_FILIAIS_TORRE
+    if _CONTEXTO_FILIAIS_TORRE is None:
+        _CONTEXTO_FILIAIS_TORRE = criar_contexto_filiais_banco()
+    return _CONTEXTO_FILIAIS_TORRE
 
 MESES_S1 = {1: "Jan", 2: "Fev", 3: "Mar", 4: "Abr", 5: "Mai", 6: "Jun"}
 MESES_S2 = {7: "Jul", 8: "Ago", 9: "Set", 10: "Out", 11: "Nov", 12: "Dez"}
@@ -68,8 +84,9 @@ CIDADE_PARA_FILIAL = {
     "CURITIBA BASE": "CWB (BASE)",
     "CURITIBA ECT": "CWB (ECT)",
     "CURITIBA DIR": "CWB (DIR)",
-    "SAO PAULO PERUS": "SAO (PERUS)",
-    "SAO PAULO FREGUESIA": "SAO (FREGUESIA)",
+    "SAO PAULO BASE": "SÃO (BASE)",
+    "SAO PAULO PERUS": "SÃO (BASE)",
+    "SAO PAULO FREGUESIA": "SÃO (BASE)",
     "CAXIAS DO SUL": "CXJ",
     "CAMPO GRANDE": "CGR",
     "PORTO ALEGRE": "POA",
@@ -95,7 +112,7 @@ CIDADE_PARA_FILIAL = {
     "PELOTAS": "PET",
     "RONDONOPOLIS": "RDN",
     "SALVADOR": "SSA",
-    "SAO PAULO": "SAO (PERUS)",
+    "SAO PAULO": "SÃO (BASE)",
     "SINOP": "SNO",
     # Cidades sem filial própria, atendidas pela filial da região
     "URUACU": "GOI",           # Uruaçu (GO) opera pela base de Goiânia
@@ -124,8 +141,14 @@ ROTULO_SEM_EQUIVALENCIA = "CIDADE NÃO CADASTRADA"
 FILIAIS_NAO_OPERACIONAIS = {
     "MATRIZ",
     "CWB (DIR)",
-    # Referência Curitiba fica: é um caminhão que presta serviço para a Gritsch
-    # e o custo dele interessa no acompanhamento.
+    # Referência Curitiba saiu em 10/09/2026, a pedido da diretoria: é veículo
+    # de terceiro prestando serviço para a Gritsch, não é filial, e misturado
+    # aos números distorcia o custo/km e os rankings por filial do relatório.
+    # Até então ficava de fora só do fechamento por filial (não tem FKM) mas
+    # entrava no executivo — em Agosto/2026 eram R$ 13.754,50 de combustível e
+    # R$ 2.745,63 de pedágio no mês, R$ 144.255,24 no acumulado do ano.
+    # Para voltar a acompanhá-la, basta remover esta linha.
+    "REFERENCIA CURITIBA",
 }
 
 # =======================================================================
@@ -400,7 +423,7 @@ def _extrair_combustivel(conn, inicio, fim):
     query = f"""
     SELECT data, placa, valor, litragem, preco_unitario, grupo_combustivel,
            nome_combustivel, garagem, hodometro
-    FROM torre.gold_truckpag_combustivel
+    FROM {qualificar_objeto_dw("torre__gold_truckpag_combustivel")}
     WHERE servico = 'ABASTECIMENTO' AND transacao_estornada = false
       AND data >= '{inicio}' AND data < '{fim}'
     """
@@ -424,7 +447,15 @@ def _extrair_combustivel(conn, inicio, fim):
         "percorrido",
     ] = 0
 
-    df["filial"] = df["garagem"].apply(_limpar_filial)
+    resolvido = aplicar_filial_manutencao(
+        df,
+        coluna_placa="placa",
+        coluna_garagem="garagem",
+        coluna_data="data",
+        excecoes_placa_exclusivas=EXCECOES_COMBUSTIVEL_ATIVAS,
+        contexto_filiais=_contexto_filiais_torre(),
+    )
+    df["filial"] = resolvido["Filial_Final"].apply(_limpar_filial)
     df["eh_diesel_s10"] = (
         df["nome_combustivel"].astype(str).str.strip().str.upper().str.startswith("DIESEL S10")
     )
@@ -439,7 +470,7 @@ def _extrair_manutencao(meses, ano):
     for m in meses:
         m_prox, ano_prox = (1, ano + 1) if m == 12 else (m + 1, ano)
         query = f"""
-        SELECT Placa as placa, ValorTotal as valor, GrupoDespesa as grupo_despesa,
+        SELECT IdVeiculo as id_veiculo, Placa as placa, ValorTotal as valor, GrupoDespesa as grupo_despesa,
                Natureza_Correta as natureza, FILIAL as filial,
                FilialOperacional as filial_operacional, DataCriacao as data,
                OdometroConfirmadoOS as odometro, DescricaoItem as descricao_item
@@ -462,7 +493,7 @@ def _extrair_manutencao(meses, ano):
 
     if not partes:
         vazio = pd.DataFrame(columns=[
-            "placa", "valor", "grupo_despesa", "natureza", "filial",
+            "id_veiculo", "placa", "valor", "grupo_despesa", "natureza", "filial",
             "filial_operacional", "data", "odometro", "mes", "natureza_limpa",
             "descricao_item",
         ])
@@ -477,8 +508,50 @@ def _extrair_manutencao(meses, ano):
     df["valor"] = pd.to_numeric(df["valor"], errors="coerce").fillna(0.0)
     df["odometro"] = pd.to_numeric(df["odometro"], errors="coerce").fillna(0.0)
     df["natureza_limpa"] = df["natureza"].apply(_limpar_natureza)
-    df["filial"] = df["filial"].apply(_limpar_filial)
+    resolvido = aplicar_filial_manutencao(
+        df,
+        coluna_placa="placa",
+        coluna_garagem="filial_operacional",
+        coluna_data="data",
+        coluna_id_veiculo="id_veiculo",
+        contexto_filiais=_contexto_filiais_torre(),
+    )
+    resolvido = aplicar_excecoes_manutencao(
+        resolvido,
+        coluna_filial="Filial_Final",
+        coluna_placa="placa",
+        coluna_natureza="natureza",
+    )
+    df["filial"] = resolvido["Filial_Final"].apply(_limpar_filial)
     return df
+
+
+# Placa escrita no texto livre da nota fiscal. Cobre "PLACA: SFA0J40",
+# "PLACA RHE2E95", "VEICULO TBG7A13" e a placa solta no meio da frase, nos dois
+# padrões (antigo LLLDDDD e Mercosul LLLDLDD), com ou sem hífen.
+_RE_PLACA_NF = re.compile(r"\b([A-Z]{3})-?([0-9][0-9A-Z][0-9]{2})\b")
+
+
+def _placas_do_texto(texto, placas_validas):
+    """Placas citadas no texto que existem na frota, sem repetir.
+
+    O casamento contra a frota é o que segura o falso positivo: sem ele,
+    qualquer sequência de 3 letras e 4 dígitos no meio de um texto fiscal
+    (chave de NF-e, código de tributo) viraria placa.
+    """
+    if not texto:
+        return []
+    achadas = {a + b for a, b in _RE_PLACA_NF.findall(str(texto).upper())}
+    return sorted(achadas & placas_validas)
+
+
+def _placas_validas_bluefleet(conn):
+    """Todas as placas do cadastro, normalizadas, para validar o texto da NF."""
+    cursor = conn.cursor()
+    cursor.execute("SELECT REPLACE(UPPER(Placa), '-', '') FROM dbo.Veiculos")
+    placas = {linha[0] for linha in cursor.fetchall() if linha[0]}
+    cursor.close()
+    return placas
 
 
 def _extrair_combustivel_fora(meses, ano):
@@ -491,13 +564,32 @@ def _extrair_combustivel_fora(meses, ano):
         query = f"""
         SELECT 
             FORMAT(DataCompetencia, 'yyyy-MM-dd') AS data,
-            COALESCE(NULLIF(Unidade, ''), CentroCusto) AS filial,
+            -- CentroCusto primeiro, Unidade só como reserva.
+            --
+            -- Era o contrário até 10/09/2026, e parou de funcionar: nos
+            -- lançamentos da Gritsch o campo Unidade passou a vir preenchido
+            -- com a razão social ("TRANSPORTES GRITSCH LTDA"), que engole a
+            -- cidade e faz toda a compra direta cair em "CIDADE NÃO
+            -- CADASTRADA" — R$ 65.065,75 de Agosto/2026 sem filial, ou seja,
+            -- sem ninguém para cobrar. A cidade vive no CentroCusto
+            -- ("Administrativo - Rio Verde", "Febraban - Uruaçu"), que é o que
+            -- centro_custo_para_filial() sabe ler. As linhas de REFERÊNCIA e
+            -- LOCAÇÃO seguem excluídas pelo WHERE abaixo, que continua olhando
+            -- a Unidade primeiro.
+            COALESCE(NULLIF(CentroCusto, ''), Unidade) AS filial,
             PagarReceberDe AS fornecedor,
             NumeroDocumento AS numero_documento,
             Natureza AS natureza,
             ValorNatureza AS valor,
-            Descricao AS descricao
+            LancamentosComNaturezas.Descricao AS descricao,
+            -- Texto livre da nota fiscal: é o único lugar onde a placa aparece.
+            -- O lançamento financeiro não tem coluna de placa (a compra direta
+            -- é lançada por centro de custo), então quem digitou a NF é que
+            -- escreveu — ou não — de qual veículo era o abastecimento.
+            n.Descricao AS descricao_nf,
+            n.Observacoes AS observacoes_nf
         FROM dbo.LancamentosComNaturezas
+        LEFT JOIN dbo.NotasFiscais n ON n.IdNF = LancamentosComNaturezas.IdNF
         WHERE (
             UPPER(Natureza) LIKE '%COMBUSTÍVEL%' 
          OR UPPER(Natureza) LIKE '%COMBUSTIVEL%' 
@@ -537,6 +629,26 @@ def _extrair_combustivel_fora(meses, ano):
     df["dia_util"] = _marcar_dia_util(df["data"])
     df["valor"] = pd.to_numeric(df["valor"], errors="coerce").fillna(0.0)
     df["filial"] = df["filial"].apply(_limpar_filial)
+
+    # Placa citada no texto da nota. Fica em branco quando quem lançou a NF não
+    # escreveu — é texto livre, não campo estruturado. Em 2026 (jan-ago) 27 das
+    # 152 notas de compra direta traziam a placa.
+    try:
+        conn = obter_conexao_bluefleet()
+        placas_validas = _placas_validas_bluefleet(conn)
+        conn.close()
+    except Exception as erro:
+        print(f"   ⚠️ Não foi possível validar placas contra o cadastro: {erro}")
+        placas_validas = set()
+
+    texto_nf = (
+        df.get("descricao_nf", pd.Series([""] * len(df))).fillna("").astype(str)
+        + " "
+        + df.get("observacoes_nf", pd.Series([""] * len(df))).fillna("").astype(str)
+    )
+    df["placas"] = [
+        " · ".join(_placas_do_texto(t, placas_validas)) for t in texto_nf
+    ]
     return df
 
 
@@ -545,7 +657,7 @@ def _extrair_pedagio(conn, inicio, fim):
     query = f"""
     SELECT data, placa, valor, operadora, garagem, filial_nome,
            cidade_posto, uf_posto
-    FROM torre.gold_truckpag_pedagio
+    FROM {qualificar_objeto_dw("torre__gold_truckpag_pedagio")}
     WHERE data >= '{inicio}' AND data < '{fim}'
     """
     df = pd.read_sql(query, conn)
@@ -554,7 +666,14 @@ def _extrair_pedagio(conn, inicio, fim):
     df["dia_util"] = _marcar_dia_util(df["data"])
     df["valor"] = pd.to_numeric(df["valor"], errors="coerce").fillna(0.0)
     df["concessionaria"] = df["operadora"].apply(_concessionaria)
-    df["filial"] = df["garagem"].apply(_limpar_filial)
+    resolvido = aplicar_filial_manutencao(
+        df,
+        coluna_placa="placa",
+        coluna_garagem="garagem",
+        coluna_data="data",
+        contexto_filiais=_contexto_filiais_torre(),
+    )
+    df["filial"] = resolvido["Filial_Final"].apply(_limpar_filial)
     return df
 
 
@@ -910,7 +1029,9 @@ def calcular_dados_torre(semestre=1, ano=2026, usar_cache=True, salvar_cache=Tru
     usar_cache: lê `dados/cache/torre_{ano}_S{semestre}.pkl` se existir, evitando
     reconsultar os bancos quando só o layout ou os textos do PDF mudaram.
     """
-    caminho_cache = os.path.join(DIR_CACHE, f"torre_bruto_{ano}_S{semestre}.pkl")
+    caminho_cache = os.path.join(
+        DIR_CACHE, f"torre_bruto_{VERSAO_CACHE_FILIAL}_{ano}_S{semestre}.pkl"
+    )
 
     if semestre == 1:
         inicio, fim, meses_nomes = f"{ano}-01-01", f"{ano}-07-01", MESES_S1
@@ -1025,7 +1146,10 @@ def calcular_dados_mes(mes=7, ano=2026, usar_cache=True, salvar_cache=True):
     Extrai de janeiro até o fim do mês pedido, para que o relatório mostre
     também a evolução do ano e o acumulado. O cache é por mês de referência.
     """
-    caminho_cache = os.path.join(DIR_CACHE, f"torre_bruto_mensal_{ano}_{mes:02d}.pkl")
+    caminho_cache = os.path.join(
+        DIR_CACHE,
+        f"torre_bruto_mensal_{VERSAO_CACHE_FILIAL}_{ano}_{mes:02d}.pkl",
+    )
     inicio = f"{ano}-01-01"
     fim = f"{ano + 1}-01-01" if mes == 12 else f"{ano}-{mes + 1:02d}-01"
     meses = list(range(1, mes + 1))

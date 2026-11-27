@@ -11,6 +11,7 @@ Sistema automatizado de alta precisão para **extração, tratamento, rateio tem
 - [⚙️ Variáveis de Ambiente (.env)](#%EF%B8%8F-variáveis-de-ambiente-env)
 - [🚀 Fluxo Completo de Fechamento Mensal](#-fluxo-completo-de-fechamento-mensal)
 - [🕵️ Auditoria e Validação de FKMs Retornados](#%EF%B8%8F-auditoria-e-validação-de-fkms-retornados)
+- [🖥️ Painel Web do Fechamento](#%EF%B8%8F-painel-web-do-fechamento)
 - [📊 Relatórios da Torre de Controle (PDF Executivo)](#-relatórios-da-torre-de-controle-pdf-executivo)
 - [📧 Disparo Automático de E-mails para Gestores](#-disparo-automático-de-e-mails-para-gestores)
 - [🔧 Mapeamentos Especiais e Exceções](#-mapeamentos-especiais-e-exceções)
@@ -140,13 +141,13 @@ DB_NAME=referencia
 DB_USER=seu_usuario
 DB_PASSWORD=sua_senha
 
-# PostgreSQL DW (Torre / Combustível TruckPag)
-DW_HOST=192.168.0.37
-DW_PORT=5433
-DW_NAME=dw
+# PostgreSQL BI (DW migrado / Torre / Combustível TruckPag)
+DW_HOST=192.168.0.40
+DW_PORT=64321
+DW_NAME=bi
 DW_USER=seu_usuario
 DW_PASSWORD=sua_senha
-DW_SCHEMA=torre
+DW_SCHEMA=torre_controle
 
 # Servidor SMTP de E-mails
 SMTP_HOST=smtp.gritsch.com.br
@@ -201,6 +202,101 @@ python -m tools.validar_retorno_fkms
 - 🟢 **APROVADO (100% OK):** Dados totalmente consistentes com os sistemas oficiais.
 - 🚨 **REJEITADO:** Erros graves que exigem correção pelo gerente (placas faltantes, divergências de valores).
 
+### **Como ler o relatório de uma filial rejeitada:**
+Cada filial rejeitada aparece com um cabeçalho (quantas placas corrigir, incluir ou remover e quanto ainda falta declarar em R$) e, abaixo, no máximo quatro blocos:
+
+| Bloco | O que fazer |
+|---|---|
+| 📝 **CORRIGIR NA PLANILHA** | Uma tabela por placa: `No FKM` (o que o gestor preencheu), `Correto` (o oficial) e `Ajuste` (`+` aumentar, `−` reduzir). A linha `↳ nota oficial` abre a manutenção por natureza. |
+| ➕ **INCLUIR NO FKM** | Placas da frota que ficaram de fora da planilha — entram mesmo sem custo no mês. |
+| ➖ **TIRAR DO FKM** | Placas que não são da filial no fechamento, com o motivo (é de outra filial, erro de digitação, não localizada). |
+| ⚠️ **CONFERIR À PARTE** | Pendências que não são valor a corrigir: odômetro trocado entre placas, soma de Km da própria planilha, custo de exceção não declarado. |
+
+Os valores saem no padrão brasileiro (`R$ 1.234,56`) e litragem em litros (`150,14 L`). Cada divergência aparece **uma vez só**, agrupada pela placa — para ver as mensagens brutas da auditoria (as que existiam antes desse agrupamento), use `--detalhado`:
+
+```bash
+python -m tools.validar_retorno_fkms --filial JOI      # audita só uma filial
+python -m tools.validar_retorno_fkms --detalhado       # + mensagens brutas por filial
+```
+
+## 🖥️ Painel Web do Fechamento
+
+O painel apresenta a mesma auditoria em uma interface visual: filiais esperadas,
+retornos recebidos, aprovados, rejeitados e detalhes das correções por placa.
+
+```powershell
+python -m tools.painel_fechamento
+```
+
+No Windows, também é possível abrir com dois cliques em `Abrir Painel FKM.bat`.
+Mantenha a janela preta aberta enquanto estiver usando o painel; `Ctrl+C` encerra.
+
+O navegador abre automaticamente em `http://127.0.0.1:8765`. Coloque os FKMs
+devolvidos em `dados/retornados/` e clique em **Atualizar** no painel. O servidor
+aceita conexões somente deste computador e não envia as planilhas para fora.
+
+A aba **Operação** reproduz o fluxo mensal completo: revisão de exceções,
+processamento do fechamento, envio das planilhas, acompanhamento dos retornos,
+cobrança das filiais pendentes, geração dos PDFs e arquivamento. Processos longos
+rodam em segundo plano e exibem o log no navegador. Envio de e-mails e arquivamento
+exigem uma palavra de confirmação para evitar cliques acidentais.
+
+Ao arquivar, as planilhas de `Dados Tratados/[Mês Ano]/` vão para
+`dados/historico/[Mês Ano]/`, preservando uma pasta por filial. O FKM devolvido
+fica na mesma pasta da filial; os arquivos gerais ficam na raiz do mês.
+
+O estado de cada etapa é salvo por competência em `dados/painel/`. Se as planilhas
+foram enviadas por outro meio, use **Marcar como já enviado**: isso apenas registra o
+envio e bloqueia um disparo duplicado. É possível reabrir a etapa depois. Na virada
+do mês, `src/config.py` passa automaticamente para o mês calendário anterior e o
+novo fechamento começa pendente, preservando o histórico das competências antigas.
+O período ativo e o botão **Atualizar** permanecem disponíveis em todas as abas.
+Na aba **Custos**, selecione uma competência do histórico para consultar filiais e
+placas daquele mês. A leitura da variação mostra quais filiais e placas elevaram
+ou reduziram a manutenção; clicar na placa abre os lançamentos disponíveis. FKMs
+antigos sem dados brutos apresentam o valor consolidado por placa.
+
+Em **Cobrar envios**, o painel seleciona apenas filiais esperadas cujo retorno ainda
+não foi encontrado. Filiais sem FKM próprio e filiais anexadas ao envio de outra
+unidade são excluídas automaticamente. A cobrança pode ser individual por e-mail,
+usando o cadastro local, ou consolidada em um espaço do Google Chat. Para habilitar
+o Chat, adicione ao `.env` o webhook do espaço:
+
+```dotenv
+GOOGLE_CHAT_WEBHOOK_URL=https://chat.googleapis.com/v1/spaces/...
+```
+
+O webhook é opcional. Sem ele, a opção de Google Chat permanece desabilitada e o
+envio por e-mail continua disponível com as configurações SMTP existentes.
+
+Para uma filial **Com erros**, abra os detalhes no Acompanhamento e use **Enviar
+cobrança por e-mail**. A mensagem inclui as placas e valores divergentes, placas a
+incluir ou retirar e os demais pontos encontrados, sempre com confirmação antes do
+disparo. Exclusivamente no painel web, placas mapeadas para Bertuzo são toleradas no
+FKM de Campo Grande; o validador executado pelo terminal continua mostrando essas
+divergências para diagnóstico e eventual retirada da regra. Como Bertuzo devolve o
+FKM dentro do mesmo arquivo de Campo Grande, o recebimento de CGR também marca
+Bertuzo como recebida e validada no painel web.
+
+Na aba **Contatos e envios**, é possível pesquisar uma filial e alterar o nome de
+exibição, responsável, destinatários principais e cópias sem editar o CSV
+manualmente. Clique na linha da filial, faça os ajustes e use **Salvar alterações**.
+O painel valida os e-mails, evita endereços repetidos e grava diretamente em
+`dados/emails_filiais.csv`; portanto, a mudança já vale no próximo disparo de
+e-mails, sem precisar fechar e abrir o painel.
+
+Antes de cada alteração, o sistema cria um backup local em
+`dados/backups/emails_filiais/`. O botão **Desfazer última alteração** restaura o
+backup mais recente. Bertuzo e Matriz aparecem apenas para consulta porque seguem
+regras especiais do processo e não possuem envio próprio editável.
+
+Opções úteis:
+
+```powershell
+python -m tools.painel_fechamento --porta 9000
+python -m tools.painel_fechamento --sem-abrir
+```
+
 ---
 
 ## 📊 Relatórios da Torre de Controle (PDF Executivo)
@@ -248,7 +344,7 @@ Após a validação dos arquivos, você pode enviar automaticamente o kit de fec
 python -m src.enviar_emails
 ```
 
-> ⚠️ **Os destinatários NÃO vêm do arquivo `dados/emails_filiais.csv`.** Esse CSV é mantido manualmente como referência humana, mas o script lê a lista real de destinatários (e-mail, cópia, ativo/inativo) diretamente da tabela **`torre.email_gritsch_filiais`** no PostgreSQL (DW). Para adicionar/trocar um destinatário, é preciso dar `UPDATE`/`INSERT` **nessa tabela** — editar só o CSV não tem nenhum efeito no envio real. Vale manter o CSV atualizado mesmo assim, como registro legível para humanos, mas sincronizando manualmente com o banco. Não existe flag `--teste`; o script sempre envia para os destinatários ativos cadastrados no banco.
+> ⚠️ Os destinatários vêm de `dados/emails_filiais.csv`. Revise esse arquivo antes do envio. Não existe flag `--teste`; o script envia para os endereços válidos cadastrados no CSV.
 
 ---
 

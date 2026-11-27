@@ -13,7 +13,14 @@ from openpyxl import load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from src import config
-from src.filial_mapping import normalizar_filial, EXCECOES_FORCADAS, PLACAS_EXCLUIDAS
+from src.filial_mapping import (
+    EXCECOES_FORCADAS_ATIVAS,
+    PLACAS_EXCLUIDAS_ATIVAS,
+    carregar_movimentacoes_banco,
+    construir_contexto_filiais,
+    normalizar_filial,
+    resolver_filial_na_data,
+)
 
 load_dotenv()
 
@@ -44,7 +51,7 @@ def obter_conexao_bluefleet():
     return pyodbc.connect(conn_str)
 
 
-def extrair_frota_bluefleet():
+def _extrair_frota_bluefleet_legado():
     import calendar
     print(f"🔄 Conectando ao Bluefleet para extrair dados históricos da frota para {config.MES}/{config.ANO}...")
     conn = obter_conexao_bluefleet()
@@ -64,22 +71,17 @@ def extrair_frota_bluefleet():
     """
     df_vei = pd.read_sql(query_vei, conn)
     
-    # 2. Carregar movimentações operacionais (transferências entre filiais)
-    query_mov = """
-    SELECT
-        Data_da_movimentação,
-        Placa,
-        Unidade_de_Origem,
-        Unidade_de_Destino
-    FROM
-        dbo.Movimentos
-    WHERE
-        Unidade_movimentada = 'OPERAÇÃO'
-    ORDER BY
-        Placa, Data_da_movimentação;
-    """
-    df_mov = pd.read_sql(query_mov, conn)
     conn.close()
+
+    # 2. Carregar movimentações operacionais (transferências entre filiais)
+    #
+    # Vem de filial_mapping.carregar_movimentacoes_banco(), a MESMA fonte que o
+    # combustível usa. Até 11/09/2026 este arquivo tinha uma cópia própria da
+    # query, lendo só dbo.Movimentos — então a frota da filial ignorava as
+    # trocas de unidade feitas por edição do cadastro e divergia do combustível
+    # no mesmo fechamento (a BEP1I25 saía na frota de GPA e no combustível de
+    # CWB BASE). Uma fonte só para os dois.
+    df_mov, _ = carregar_movimentacoes_banco()
 
     # Normalizar placas para correspondência exata
     df_vei["Placa_Clean"] = df_vei["Placa"].astype(str).str.replace("-", "", regex=False).str.strip().str.upper()
@@ -107,12 +109,12 @@ def extrair_frota_bluefleet():
         current_filial = vei["FilialOperacional"]
 
         # Ignorar placas excluídas (sinistrados, indenizados, baixados)
-        if placa in PLACAS_EXCLUIDAS:
+        if placa in PLACAS_EXCLUIDAS_ATIVAS:
             continue
 
         # PRIORIDADE 1: Verificar se a placa está nas exceções forçadas
-        if placa in EXCECOES_FORCADAS:
-            filial_forcada = EXCECOES_FORCADAS[placa]
+        if placa in EXCECOES_FORCADAS_ATIVAS:
+            filial_forcada = EXCECOES_FORCADAS_ATIVAS[placa]
             # Normalizar nome da filial forçada
             filial_forcada = normalizar_filial(filial_forcada)
 
@@ -220,6 +222,126 @@ def extrair_frota_bluefleet():
     
     print(f"✅ Extração concluída. Total de alocações de veículos no mês: {len(df_hist)}")
     return df_hist
+
+
+def extrair_frota_bluefleet():
+    """Extrai a frota e aloca cada veículo nas filiais válidas durante o mês.
+
+    A linha do tempo é a mesma dos custos: somente eventos de
+    HistoricoSituacaoVeiculos, agrupados por IdVeiculo. A placa permanece no
+    relatório, mas não relaciona os eventos internamente.
+    """
+    import calendar
+    import warnings
+
+    print(
+        f"🔄 Extraindo frota histórica por IdVeiculo para "
+        f"{config.MES}/{config.ANO}..."
+    )
+    conn = obter_conexao_bluefleet()
+    query_veiculos = """
+    SELECT
+        IdVeiculo,
+        Placa,
+        Modelo,
+        montadora,
+        FilialOperacional,
+        SituacaoVeiculo
+    FROM dbo.Veiculos
+    WHERE SituacaoVeiculo <> 'Vendido';
+    """
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            df_veiculos = pd.read_sql(query_veiculos, conn)
+    finally:
+        conn.close()
+
+    df_historico, df_cadastro = carregar_movimentacoes_banco()
+    contexto = construir_contexto_filiais(df_historico, df_cadastro)
+
+    mes = int(config.obter_numero_mes())
+    ano = int(config.ANO)
+    ultimo_dia = calendar.monthrange(ano, mes)[1]
+    inicio = pd.Timestamp(ano, mes, 1)
+    fim_exclusivo = inicio + pd.offsets.MonthBegin(1)
+    print(f"   Período considerado: {inicio} até {fim_exclusivo} (fim exclusivo)")
+
+    alocacoes = []
+    for _, veiculo in df_veiculos.iterrows():
+        placa = str(veiculo["Placa"]).replace("-", "").replace(" ", "").upper()
+        id_veiculo = veiculo["IdVeiculo"]
+        if placa in PLACAS_EXCLUIDAS_ATIVAS:
+            continue
+
+        if placa in EXCECOES_FORCADAS_ATIVAS:
+            posicoes = [(
+                normalizar_filial(EXCECOES_FORCADAS_ATIVAS[placa]),
+                None,
+                None,
+                "excecao_manual_forcada",
+            )]
+        else:
+            inicial = resolver_filial_na_data(
+                contexto,
+                id_veiculo=id_veiculo,
+                placa=placa,
+                data_registro=inicio,
+                filial_original=veiculo.get("FilialOperacional"),
+            )
+            posicoes = [(
+                inicial.filial,
+                inicial.evento_referencia.data_transferencia
+                if inicial.evento_referencia else None,
+                inicial.evento_referencia.descricao_original
+                if inicial.evento_referencia else None,
+                inicial.fonte,
+            )]
+            chave_id = inicial.id_veiculo
+            for evento in contexto.eventos_por_id.get(chave_id, []):
+                if inicio <= evento.data_transferencia < fim_exclusivo:
+                    posicoes.append((
+                        evento.filial_destino,
+                        evento.data_transferencia,
+                        evento.descricao_original,
+                        "historico_destino_no_mes",
+                    ))
+
+        filiais_vistas = set()
+        for filial, data_evento, descricao, fonte in posicoes:
+            filial = normalizar_filial(filial)
+            if filial is None or pd.isna(filial):
+                continue
+            chave_filial = str(filial).strip().upper()
+            if chave_filial in filiais_vistas or "GRIT" not in chave_filial:
+                continue
+            filiais_vistas.add(chave_filial)
+            alocacoes.append({
+                "IdVeiculo": id_veiculo,
+                "Placa": placa,
+                "Modelo": veiculo.get("Modelo", ""),
+                "Montadora": veiculo.get("montadora", ""),
+                "FilialOperacional": filial,
+                "SituacaoVeiculo": veiculo.get("SituacaoVeiculo", ""),
+                "Data_Transferencia": (
+                    pd.Timestamp(data_evento).strftime("%d/%m/%Y %H:%M:%S")
+                    if data_evento is not None and pd.notna(data_evento)
+                    else "Sem transferência efetiva no período"
+                ),
+                "Fonte_Filial": fonte,
+                "Descricao_Transferencia": descricao,
+            })
+
+    df_resultado = pd.DataFrame(alocacoes)
+    if not df_resultado.empty:
+        df_resultado = df_resultado.drop_duplicates(
+            subset=["IdVeiculo", "FilialOperacional"], keep="first"
+        )
+    print(
+        f"✅ Extração concluída. Total de alocações no mês: {len(df_resultado)} "
+        f"({ultimo_dia} dias)."
+    )
+    return df_resultado
 
 
 def gerar_relatorio_frota(df_filial, filial, caminho_saida):

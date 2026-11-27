@@ -15,9 +15,12 @@ from openpyxl.utils import get_column_letter
 
 # Importar módulo de mapeamento de filiais
 from src.filial_mapping import (
+    APLICAR_EXCECOES_MANUAIS,
+    EXCECOES_COMBUSTIVEL_ATIVAS,
+    UNIDADES_NAO_OPERACIONAIS,
     aplicar_filial_manutencao,
     normalizar_filial,
-    UNIDADES_NAO_OPERACIONAIS,
+    selecionar_colunas_de_saida,
 )
 
 
@@ -100,16 +103,11 @@ def tratar_dados(df):
     return df
 
 
-def substituir_freguesia_por_perus(df, coluna="Garagem"):
-    """
-    Substitui SAO (FREGUESIA) por SAO (PERUS) na coluna especificada
-    """
+def normalizar_sao_paulo_base(df, coluna="Garagem"):
+    """Consolida nomes históricos de São Paulo em SÃO (BASE)."""
     if coluna in df.columns:
-        df[coluna] = df[coluna].str.replace(
-            "SAO (FREGUESIA)", "SAO (PERUS)", regex=False
-        )
-        df[coluna] = df[coluna].str.replace("SAO FREGUESIA", "SAO PERUS", regex=False)
-        print("🔄 SAO (FREGUESIA) substituído por SAO (PERUS)")
+        df[coluna] = df[coluna].apply(normalizar_filial)
+        print("🔄 São Paulo normalizada para SÃO (BASE)")
     return df
 
 
@@ -121,6 +119,11 @@ def corrigir_filial_por_posto(
     APENAS para registros que estão em CSC
     Postos específicos de CSC devem ser realocados para filiais corretas
     """
+    if not APLICAR_EXCECOES_MANUAIS:
+        # Regra manual preservada integralmente abaixo, porém desligada durante
+        # a comparação da linha do tempo automática.
+        return df
+
     # Mapeamento de postos para filiais
     MAPA_POSTOS_GERAL = {
         "AUTO POSTO PRA FRENTE BRASIL": "GRITSCH - CWB (BASE)",
@@ -205,23 +208,30 @@ def main():
         try:
             print(f"\n🔄 Lendo o arquivo '{os.path.basename(arquivo_excel)}'...")
             df = pd.read_excel(arquivo_excel, sheet_name=nome_da_aba)
+            colunas_entrada = list(df.columns)
             print("✅ Leitura concluída com sucesso.")
 
             df = tratar_dados(df)
 
             # ==================== MAPEAMENTO DE FILIAIS ====================
             print("\n" + "=" * 80)
-            print("APLICANDO FILIAL POR MOVIMENTAÇÕES DO BLUEFLEET (dbo.Movimentos)")
+            print("APLICANDO FILIAL PELO HISTÓRICO OFICIAL (IdVeiculo)")
             print("=" * 80)
 
-            # Determina a filial de cada abastecimento pela tabela de movimentos:
-            # regra "o custo segue o veículo" — usa a posição do veículo na data do registro
+            # Combina data + hora e resolve a unidade vigente no instante exato.
+            # Como o combustível não traz IdVeiculo, a placa é apenas o adaptador
+            # de entrada para um ID inequívoco; toda a linha do tempo usa o ID.
             df = aplicar_filial_manutencao(
                 df,
                 {},
                 coluna_placa="Placa",
                 coluna_garagem="Garagem",
                 coluna_data="Data da transacao",
+                coluna_hora="Hora da transacao",
+                # Só o combustível passa isto: é o que torna a exceção exclusiva.
+                # Controlada por APLICAR_EXCECOES_CUSTOS, independentemente
+                # da flag de exceções gerais.
+                excecoes_placa_exclusivas=EXCECOES_COMBUSTIVEL_ATIVAS,
             )
 
             # Correções pontuais por posto (ex: AUTO POSTO PRA FRENTE BRASIL → CWB BASE)
@@ -229,8 +239,8 @@ def main():
 
             nome_coluna_filial = "Filial_Final"
 
-            # Substituir SAO FREGUESIA por SAO PERUS
-            df = substituir_freguesia_por_perus(df, nome_coluna_filial)
+            # Consolidar nomes antigos de São Paulo na nova BASE
+            df = normalizar_sao_paulo_base(df, nome_coluna_filial)
 
             if nome_coluna_filial not in df.columns:
                 print(f"\n❌ ERRO: A coluna '{nome_coluna_filial}' não foi encontrada.")
@@ -253,12 +263,29 @@ def main():
                     ]
                     ignoradas = set(filiais_unicas) - set(filiais_operacionais)
                     if ignoradas:
-                        print(f"\n⏭️  Ignoradas (fora do FKM, vão para relatório informativo):")
+                        # Dizer o VALOR e a PLACA, não só a contagem: o que sai
+                        # daqui não é cobrado de filial nenhuma, então precisa
+                        # ser um número que alguém confere, não uma linha que
+                        # passa batido no meio do log.
+                        print(f"\n⏭️  FORA DO FKM — unidades não operacionais (ninguém é cobrado por isto):")
+                        total_fora = 0.0
                         for f in sorted(ignoradas):
-                            print(f"      - {f} ({len(df[df[nome_coluna_filial] == f])} registros)")
+                            recorte = df[df[nome_coluna_filial] == f]
+                            valor = float(recorte["Valor total"].sum())
+                            total_fora += valor
+                            placas = sorted(recorte["Placa"].astype(str).unique())
+                            resumo_placas = ", ".join(placas[:4])
+                            if len(placas) > 4:
+                                resumo_placas += f" (+{len(placas) - 4})"
+                            print(f"      - {f}: R$ {valor:,.2f} em {len(recorte)} "
+                                  f"registro(s) · {resumo_placas}")
+                        print(f"      {'TOTAL FORA DO FKM:':<28} R$ {total_fora:,.2f}")
 
                     for idx, filial in enumerate(filiais_operacionais, 1):
                         df_filial = df[df[nome_coluna_filial] == filial].copy()
+                        df_filial_saida = selecionar_colunas_de_saida(
+                            df_filial, colunas_entrada
+                        )
 
                         # Criar pasta da filial
                         pasta_filial = config.obter_caminho_saida_filial(filial)
@@ -285,7 +312,9 @@ def main():
                                 print(f"      ⚠️  Não foi possível remover: {e}")
                                 continue
 
-                        gerar_resumos_filial(df_filial, filial, caminho_completo_saida)
+                        gerar_resumos_filial(
+                            df_filial_saida, filial, caminho_completo_saida
+                        )
                         print(f"      ✅ Concluído!")
 
                     print("\n" + "=" * 80)
@@ -305,7 +334,11 @@ def main():
                     )
 
                     print(f"\n🔄 Salvando arquivo geral...")
-                    df.to_excel(caminho_completo_geral, index=False, engine="openpyxl")
+                    selecionar_colunas_de_saida(df, colunas_entrada).to_excel(
+                        caminho_completo_geral,
+                        index=False,
+                        engine="openpyxl",
+                    )
                     print(f"✅ Arquivo geral salvo!")
 
                     print("\n" + "=" * 80)

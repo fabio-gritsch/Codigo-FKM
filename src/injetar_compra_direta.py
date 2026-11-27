@@ -137,7 +137,11 @@ def escrever_aba_detalhe(wb, lancamentos, total_truckpag):
         del wb[NOME_ABA_DETALHE]
     ws = wb.create_sheet(NOME_ABA_DETALHE, 0)
 
-    colunas = ["Data", "Fornecedor", "Nº Documento", "Natureza", "Valor", "Descrição"]
+    # "Placa (NF)" sai do texto livre da nota (ver torre_dados._placas_do_texto).
+    # Vem em branco quando quem lançou a NF não escreveu a placa — é o caso da
+    # maioria: em 2026 só 27 das 152 notas de compra direta traziam essa
+    # informação. Em branco significa "a nota não diz", não "não tem veículo".
+    colunas = ["Data", "Fornecedor", "Nº Documento", "Natureza", "Placa (NF)", "Valor", "Descrição"]
     ws.append(colunas)
     for col in range(1, len(colunas) + 1):
         celula = ws.cell(1, col)
@@ -152,20 +156,21 @@ def escrever_aba_detalhe(wb, lancamentos, total_truckpag):
             str(r.get("fornecedor") or ""),
             str(r.get("numero_documento") or ""),
             str(r.get("natureza") or ""),
+            str(r.get("placas") or ""),
             float(r["valor"]),
             str(r.get("descricao") or ""),
         ])
         linha += 1
 
     total_direta = float(lancamentos["valor"].sum())
-    ws.append(["", "", "", "TOTAL COMPRA DIRETA", total_direta, ""])
+    ws.append(["", "", "", "TOTAL COMPRA DIRETA", "", total_direta, ""])
     for col in range(1, len(colunas) + 1):
         celula = ws.cell(linha, col)
         celula.fill = COR_CINZA
         celula.font = FONTE_NEGRITO
 
-    _formatar_moeda(ws, 5, 2, linha)
-    _ajustar_larguras(ws, [12, 34, 16, 26, 14, 46])
+    _formatar_moeda(ws, 6, 2, linha)
+    _ajustar_larguras(ws, [12, 34, 16, 26, 22, 14, 46])
 
     aviso = ws.cell(linha + 2, 1)
     aviso.value = (

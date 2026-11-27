@@ -1,9 +1,8 @@
-"""
-Script para disparo automático dos e-mails de fechamento (FKM) por filial.
-Lê a configuração de e-mails diretamente da tabela 'torre.email_gritsch_filiais' do banco PostgreSQL e anexa os relatórios gerados.
-"""
+"""Dispara os e-mails de fechamento conforme dados/emails_filiais.csv."""
 
+import csv
 import os
+import re
 import sys
 import smtplib
 from email.mime.multipart import MIMEMultipart
@@ -13,9 +12,88 @@ from email import encoders
 from dotenv import load_dotenv
 
 from src import config
-from src.extrair_dados_bluefleet import obter_conexao_dw
+from src.filial_mapping import FILIAIS_ANEXADAS_JUNTO, canonizar_filial_excecao
 
 load_dotenv()
+
+ARQUIVO_EMAILS_FILIAIS = os.path.join(
+    config.PROJECT_ROOT, "dados", "emails_filiais.csv"
+)
+PADRAO_EMAIL = re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", re.IGNORECASE)
+
+
+def _extrair_emails(valor):
+    """Extrai e normaliza endereços, inclusive de células mal delimitadas."""
+    return [email.lower() for email in PADRAO_EMAIL.findall(str(valor or ""))]
+
+
+def _sem_duplicados(emails):
+    return list(dict.fromkeys(emails))
+
+
+def carregar_destinatarios_csv(caminho=ARQUIVO_EMAILS_FILIAIS):
+    """Lê a planilha CSV local, sem depender do cadastro de e-mails do DW.
+
+    As três primeiras colunas são Filial, Nome_Exibicao e Responsavel. Como
+    alguns endereços foram digitados com vírgula em vez de ponto e vírgula, a
+    leitura identifica o primeiro campo que contém e-mail; o restante também é
+    aproveitado como cópia para ninguém deixar de receber o fechamento.
+    """
+    configuracoes = []
+    with open(caminho, "r", encoding="utf-8-sig", newline="") as arquivo:
+        leitor = csv.reader(arquivo)
+        next(leitor, None)  # cabeçalho
+        for numero_linha, linha in enumerate(leitor, start=2):
+            linha = [valor.strip() for valor in linha]
+            if not linha or not any(linha):
+                continue
+            if len(linha) < 3:
+                print(f"   ⚠️ Linha {numero_linha} ignorada: dados insuficientes no CSV.")
+                continue
+
+            filial_digitada = linha[0]
+            filial = canonizar_filial_excecao(filial_digitada)
+            if filial is None:
+                print(
+                    f"   ⚠️ Linha {numero_linha} ignorada: filial inválida "
+                    f"'{filial_digitada}'."
+                )
+                continue
+            nome_exibicao = linha[1] or filial.replace("GRITSCH - ", "")
+
+            # Localiza a primeira célula que realmente contém e-mail. Isso
+            # acomoda linhas com Responsavel em branco e vírgulas indevidas.
+            indice_email = next(
+                (indice for indice, valor in enumerate(linha[2:], start=2)
+                 if _extrair_emails(valor)),
+                None,
+            )
+            if indice_email is None:
+                print(f"   ⚠️ {filial}: sem e-mail válido no CSV. Pulando...")
+                continue
+
+            responsavel = ", ".join(linha[2:indice_email]).strip()
+            destinatarios = _sem_duplicados(_extrair_emails(linha[indice_email]))
+            cc = _sem_duplicados(
+                email
+                for valor in linha[indice_email + 1:]
+                for email in _extrair_emails(valor)
+            )
+            # Um endereço que já está em To não deve ser repetido em Cc.
+            cc = [email for email in cc if email not in destinatarios]
+            if not destinatarios:
+                print(f"   ⚠️ {filial}: sem destinatário principal válido. Pulando...")
+                continue
+            configuracoes.append(
+                {
+                    "filial": filial,
+                    "nome_exibicao": nome_exibicao,
+                    "responsavel": responsavel,
+                    "destinatarios": destinatarios,
+                    "cc": cc,
+                }
+            )
+    return configuracoes
 
 
 def obter_conexao_smtp():
@@ -34,6 +112,30 @@ def obter_conexao_smtp():
     server.starttls()
     server.login(user, password)
     return server
+
+
+def arquivos_para_anexar(filial_folder_name):
+    """[(caminho, nome)] dos .xlsx da filial e das que vão junto com ela.
+
+    Devolve None quando a pasta da própria filial não existe — é o caso de
+    "não gerou nada este mês", diferente de "gerou e está vazia".
+    """
+    caminho_filial = config.obter_caminho_saida_filial(filial_folder_name)
+    if not os.path.exists(caminho_filial):
+        return None
+
+    pastas = [filial_folder_name] + FILIAIS_ANEXADAS_JUNTO.get(filial_folder_name, [])
+    arquivos = []
+    for pasta in pastas:
+        caminho = config.obter_caminho_saida_filial(pasta)
+        if not os.path.exists(caminho):
+            if pasta != filial_folder_name:
+                print(f"   ⚠️ Pasta de '{pasta}' não encontrada; nada a anexar dela.")
+            continue
+        for nome in sorted(os.listdir(caminho)):
+            if nome.endswith(".xlsx"):
+                arquivos.append((os.path.join(caminho, nome), nome))
+    return arquivos
 
 
 def enviar_email_filial(server, filial_folder_name, nome_exibicao, responsavel, destinatarios_str, cc_str, pasta_periodo):
@@ -58,6 +160,19 @@ def enviar_email_filial(server, filial_folder_name, nome_exibicao, responsavel, 
 
     msg['Subject'] = f"Fechamento FKM - {config.MES}/{config.ANO} - {nome_exibicao}"
 
+    # Filiais cujos arquivos vão anexados neste mesmo e-mail (ex.: Bertuzo junto
+    # com Campo Grande). O gestor precisa saber que são dois FKMs a preencher.
+    juntas = FILIAIS_ANEXADAS_JUNTO.get(filial_folder_name, [])
+    aviso_juntas = ""
+    if juntas:
+        nomes = ", ".join(j.replace("GRITSCH - ", "") for j in juntas)
+        aviso_juntas = (
+            f"<p><strong>Atenção:</strong> este e-mail traz também os arquivos de "
+            f"<strong>{nomes}</strong>, que é acompanhada por esta filial. "
+            f"São conjuntos separados e cada um deve ser preenchido e devolvido "
+            f"no seu próprio arquivo.</p>"
+        )
+
     corpo = f"""
     <html>
         <body style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.5; color: #333333;">
@@ -69,6 +184,7 @@ def enviar_email_filial(server, filial_folder_name, nome_exibicao, responsavel, 
                 <li>Resumo das manutenções (BlueFleet)</li>
                 <li>Inventário da frota</li>
             </ul>
+            {aviso_juntas}
             <p>Lembramos que o FKM validado deve ser enviado para: <strong>torredecontrole@gritsch.com.br</strong>.</p>
             <br>
             <p style="font-size: 12px; color: #777777;">Este é um e-mail automático enviado pelo Sistema de Fechamento FKM. Por favor, não responda diretamente a este remetente.</p>
@@ -79,19 +195,19 @@ def enviar_email_filial(server, filial_folder_name, nome_exibicao, responsavel, 
 
     msg.attach(MIMEText(corpo, 'html'))
 
-    # Pasta física da filial
-    caminho_filial = config.obter_caminho_saida_filial(filial_folder_name)
-    if not os.path.exists(caminho_filial):
-        print(f"   ⚠️ Pasta não encontrada para a filial '{filial_folder_name}' em '{caminho_filial}'. Pulando...")
+    # Arquivos da filial + das filiais que viajam junto (ver FILIAIS_ANEXADAS_JUNTO)
+    arquivos = arquivos_para_anexar(filial_folder_name)
+    if arquivos is None:
+        print(f"   ⚠️ Pasta não encontrada para a filial '{filial_folder_name}'. Pulando...")
         return False
-
-    arquivos = [f for f in os.listdir(caminho_filial) if f.endswith(".xlsx")]
     if not arquivos:
         print(f"   ⚠️ Nenhum arquivo Excel encontrado na pasta de '{filial_folder_name}'. Pulando...")
         return False
 
-    for arq in arquivos:
-        caminho_arq = os.path.join(caminho_filial, arq)
+    if juntas:
+        print(f"   📎 Anexando também os arquivos de: {', '.join(juntas)}")
+
+    for caminho_arq, arq in arquivos:
         with open(caminho_arq, "rb") as attachment:
             part = MIMEBase("application", "octet-stream")
             part.set_payload(attachment.read())
@@ -124,42 +240,35 @@ def main():
         sys.exit(1)
 
     try:
-        print("🔌 Conectando ao banco de dados DW...")
-        conn = obter_conexao_dw()
-        cursor = conn.cursor()
-        print("✅ Conectado com sucesso ao DW!")
-        
-        print("📥 Buscando configurações de e-mails na tabela 'torre.email_gritsch_filiais'...")
-        query = """
-            SELECT filial_operacional, email_destino, email_cc 
-            FROM torre.email_gritsch_filiais 
-            WHERE ativo = TRUE 
-            ORDER BY id ASC
-        """
-        cursor.execute(query)
-        rows = cursor.fetchall()
-        cursor.close()
-        conn.close()
-        print(f"✅ {len(rows)} filiais ativas carregadas do banco de dados.")
+        print(f"📥 Lendo destinatários em: {ARQUIVO_EMAILS_FILIAIS}")
+        rows = carregar_destinatarios_csv()
+        print(f"✅ {len(rows)} filiais com destinatários válidos carregadas do CSV.")
     except Exception as e:
         server.quit()
-        print(f"❌ Falha ao carregar e-mails do banco de dados: {e}")
+        print(f"❌ Falha ao carregar e-mails do CSV: {e}")
         sys.exit(1)
 
     enviados = 0
     falhas = 0
 
-    for idx, (filial_op, email_destino, email_cc) in enumerate(rows, 1):
-        # Limpar o prefixo GRITSCH para exibição amigável
-        nome_exib = filial_op.replace("GRITSCH - ", "").replace("GRITSCH – ", "").strip()
-        
+    for idx, dados in enumerate(rows, 1):
+        filial_op = dados["filial"]
+        nome_exib = dados["nome_exibicao"]
+        email_destino = ";".join(dados["destinatarios"])
+        email_cc = ";".join(dados["cc"])
+
         print(f"\n[{idx}] Processando {nome_exib} ({filial_op})...")
-        if not email_destino:
-            print("   ⚠️ Sem e-mail destinatário configurado no banco de dados. Pulando...")
-            continue
 
         try:
-            sucesso = enviar_email_filial(server, filial_op, nome_exib, "", email_destino, email_cc, config.PASTA_PERIODO)
+            sucesso = enviar_email_filial(
+                server,
+                filial_op,
+                nome_exib,
+                dados["responsavel"],
+                email_destino,
+                email_cc,
+                config.PASTA_PERIODO,
+            )
             if sucesso:
                 enviados += 1
             else:

@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#9e2037" />
+    <title>Painel do Fechamento FKM</title>
+    <link rel="icon" href="/logo.png" type="image/png" />
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand-lockup">
+          <img src="/logo.png" alt="Gritsch Soluções em Logística" />
+          <div class="brand-divider" aria-hidden="true"></div>
+          <div>
+            <p class="eyebrow">Torre de Controle</p>
+            <h1>Painel do Fechamento FKM</h1>
+          </div>
+        </div>
+        <nav class="main-nav" aria-label="Navegação principal">
+          <button class="nav-button active" data-pagina="operacao" type="button">
+            <span class="nav-icon">◆</span> Operação
+          </button>
+          <button class="nav-button" data-pagina="fechamento" type="button">
+            <span class="nav-icon">◎</span> Acompanhamento
+          </button>
+          <button class="nav-button" data-pagina="contatos" type="button">
+            <span class="nav-icon">✉</span> Contatos e envios
+          </button>
+          <button class="nav-button" data-pagina="custos" type="button">
+            <span class="nav-icon">▥</span> Custos
+          </button>
+          <button class="nav-button" data-pagina="manutencao" type="button">
+            <span class="nav-icon">▤</span> Manutenção
+          </button>
+        </nav>
+        <div class="header-actions">
+          <div class="period-chip">
+            <span>Período</span>
+            <strong id="periodo">—</strong>
+          </div>
+          <button class="refresh-button" id="atualizar" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8.1 8.1 0 0 0-15.5-2M4 4v5h5M4 13a8.1 8.1 0 0 0 15.5 2M20 20v-5h-5"/></svg>
+            Atualizar
+          </button>
+        </div>
+      </header>
+
+      <main>
+        <section class="page" id="pagina-custos" hidden>
+          <section class="contacts-hero"><div><p class="eyebrow">Análise da competência</p><h2>Custos por filial e placa</h2><p class="hero-copy">Veja onde estão os maiores gastos e quais veículos compõem cada filial.</p></div></section>
+          <section class="contact-metrics" aria-label="Resumo dos custos">
+            <article><span>Custo total</span><strong id="custos-total">—</strong><small>combustível + manutenção</small></article>
+            <article><span>Combustível</span><strong id="custos-comb">—</strong><small>lançamentos por filial</small></article>
+            <article><span>Manutenção</span><strong id="custos-manut">—</strong><small>lançamentos por filial</small></article>
+            <article><span>Placas</span><strong id="custos-placas">—</strong><small>com custo ou na frota</small></article>
+          </section>
+          <section class="workspace costs-workspace">
+            <div class="workspace-heading"><div><p class="eyebrow">Ranking</p><h3>Filiais por custo total</h3></div><div class="costs-toolbar"><label class="costs-period-label">Competência<select id="custos-periodo"></select></label><label class="search-box"><input id="busca-custos" type="search" placeholder="Buscar filial ou placa" autocomplete="off" /></label></div></div>
+            <div id="custos-variacao" class="costs-variation" hidden></div>
+            <div class="costs-layout"><div class="costs-branches" id="custos-filiais"></div><div class="costs-detail"><div class="costs-detail-head"><div><p class="eyebrow">Detalhamento</p><h3 id="custos-titulo">Todas as filiais</h3><small id="custos-subtitulo"></small></div><button class="secondary-button" id="custos-todas" type="button">Ver todas</button></div><div class="table-shell"><table><thead><tr><th>Placa / modelo</th><th>Filial</th><th>Situação</th><th>Litros</th><th>Combustível</th><th>Manutenção</th><th>Total</th></tr></thead><tbody id="custos-linhas"></tbody></table></div></div></div>
+            <div class="cost-plate-detail" id="custos-detalhe" hidden></div>
+            <p class="costs-footnote" id="custos-fonte">Carregando dados do fechamento…</p>
+          </section>
+        </section>
+        <section class="page" id="pagina-manutencao" hidden>
+          <section class="contacts-hero"><div><p class="eyebrow">Análise da competência</p><h2>Relatório de manutenção</h2><p class="hero-copy">Custo realizado, comparação mensal, preço médio e ações registradas para controlar orçamentos.</p></div></section>
+          <section class="workspace maintenance-report">
+            <div class="workspace-heading"><div><p class="eyebrow">Relatório</p><h3 id="manutencao-titulo">Manutenção</h3></div><div class="maintenance-controls"><label>Competência <select id="manutencao-periodo"></select></label><a class="secondary-button" id="manutencao-pdf" href="#" download>Baixar PDF</a></div></div>
+            <div id="manutencao-conteudo" class="maintenance-content">Carregando relatório…</div>
+          </section>
+        </section>
+        <section class="page" id="pagina-operacao">
+          <section class="operation-hero">
+            <div>
+              <p class="eyebrow">Central de fechamento</p>
+              <h2>Do processamento à cobrança, em um só lugar.</h2>
+              <p class="hero-copy">Execute as etapas na ordem, acompanhe os logs e mantenha um histórico do que já foi feito no mês.</p>
+            </div>
+            <div class="operation-period">
+              <span>Competência ativa</span>
+              <strong id="op-periodo">—</strong>
+              <small>Calculada automaticamente pelo sistema</small>
+            </div>
+          </section>
+
+          <div class="operation-layout">
+            <section class="workflow-panel">
+              <div class="panel-title"><div><p class="eyebrow">Fluxo mensal</p><h3>Etapas do fechamento</h3></div><span id="op-progress-label">Carregando…</span></div>
+              <div class="workflow-list">
+                <article class="workflow-step" id="etapa-excecoes">
+                  <div class="step-number">1</div><div class="step-content"><div class="step-heading"><div><h4>Revisar exceções</h4><p id="excecoes-resumo">Lendo regras de placas…</p></div><span class="step-status">Pendente</span></div>
+                  <div class="step-actions"><button class="secondary-button" id="confirmar-excecoes" type="button">Marcar como revisadas</button></div></div>
+                </article>
+                <article class="workflow-step" id="etapa-fechamento">
+                  <div class="step-number">2</div><div class="step-content"><div class="step-heading"><div><h4>Processar fechamento</h4><p>Extrai as bases e gera combustível, manutenção, frota, compra direta e KPIs.</p></div><span class="step-status">Pendente</span></div>
+                  <div class="step-actions"><span id="saida-resumo">Nenhuma saída detectada</span><button class="primary-button" data-executar="fechamento" type="button">Executar fechamento</button></div></div>
+                </article>
+                <article class="workflow-step" id="etapa-enviar_fkms">
+                  <div class="step-number">3</div><div class="step-content"><div class="step-heading"><div><h4>Enviar planilhas</h4><p>Dispara os arquivos gerados aos contatos cadastrados. Esta ação envia e-mails reais.</p></div><span class="step-status">Pendente</span></div>
+                  <div class="step-actions"><span id="envio-resumo">Ainda não registrado nesta competência</span><button class="secondary-button" id="marcar-envio-externo" type="button">Marcar como já enviado</button><button class="primary-button" data-executar="enviar_fkms" data-confirmacao="ENVIAR" type="button">Enviar FKMs</button></div></div>
+                </article>
+                <article class="workflow-step" id="etapa-retornos">
+                  <div class="step-number">4</div><div class="step-content"><div class="step-heading"><div><h4>Acompanhar e validar retornos</h4><p id="retornos-resumo">Lendo auditoria…</p></div><span class="step-status">Em andamento</span></div>
+                  <div class="step-actions"><button class="secondary-button" data-ir="fechamento" type="button">Abrir acompanhamento</button></div></div>
+                </article>
+                <article class="workflow-step highlight-step" id="etapa-cobrancas">
+                  <div class="step-number">5</div><div class="step-content"><div class="step-heading"><div><h4>Cobrar envios pendentes</h4><p>Seleciona somente filiais esperadas e ainda não recebidas. Regras especiais ficam fora automaticamente.</p></div><span class="step-status">A verificar</span></div>
+                  <div class="step-actions"><span id="cobranca-resumo">—</span><button class="primary-button" id="abrir-cobrancas" type="button">Preparar cobrança</button></div></div>
+                </article>
+                <article class="workflow-step" id="etapa-pdfs">
+                  <div class="step-number">6</div><div class="step-content"><div class="step-heading"><div><h4>Gerar relatórios executivos</h4><p>Gera o PDF mensal e, quando aplicável, o relatório semestral da Torre.</p></div><span class="step-status">Opcional</span></div>
+                  <div class="step-actions"><button class="secondary-button" data-executar="pdf_mensal" type="button">PDF mensal</button><button class="secondary-button" data-executar="pdf_torre" type="button">PDF semestral</button></div></div>
+                </article>
+                <article class="workflow-step" id="etapa-arquivar">
+                  <div class="step-number">7</div><div class="step-content"><div class="step-heading"><div><h4>Arquivar o mês</h4><p>Move entradas e retornos para o histórico. Use apenas após concluir as validações.</p></div><span class="step-status">Etapa final</span></div>
+                  <div class="step-actions"><button class="danger-button" data-executar="arquivar" data-confirmacao="ARQUIVAR" type="button">Arquivar competência</button></div></div>
+                </article>
+              </div>
+            </section>
+
+            <aside class="run-panel">
+              <div class="panel-title"><div><p class="eyebrow">Execução</p><h3 id="job-titulo">Nenhum processo ativo</h3></div><span class="run-dot" id="job-dot"></span></div>
+              <div class="job-meta" id="job-meta">Quando uma etapa for executada, o andamento aparecerá aqui.</div>
+              <pre class="job-log" id="job-log">Aguardando uma execução.</pre>
+            </aside>
+          </div>
+        </section>
+
+        <section class="page" id="pagina-fechamento" hidden>
+        <section class="hero">
+          <div>
+            <p class="eyebrow">Visão operacional</p>
+            <h2>O fechamento inteiro, sem procurar nos logs.</h2>
+            <p class="hero-copy">Acompanhe entregas, aprovações e o que cada filial ainda precisa corrigir.</p>
+          </div>
+          <div class="hero-progress">
+            <div class="progress-copy">
+              <span>Retornos recebidos</span>
+              <strong id="progresso-texto">—</strong>
+            </div>
+            <div class="progress-track"><span id="progresso-barra"></span></div>
+            <small id="ultima-atualizacao">Carregando dados atuais…</small>
+          </div>
+        </section>
+
+        <section class="metrics" aria-label="Resumo do fechamento">
+          <article class="metric metric-neutral">
+            <div class="metric-icon">◎</div>
+            <div><span>Esperadas</span><strong id="m-esperadas">—</strong></div>
+          </article>
+          <article class="metric metric-delivered">
+            <div class="metric-icon">↘</div>
+            <div><span>Entregues</span><strong id="m-entregues">—</strong></div>
+          </article>
+          <article class="metric metric-approved">
+            <div class="metric-icon">✓</div>
+            <div><span>Aprovadas</span><strong id="m-aprovadas">—</strong></div>
+          </article>
+          <article class="metric metric-rejected">
+            <div class="metric-icon">!</div>
+            <div><span>Com erros</span><strong id="m-rejeitadas">—</strong></div>
+          </article>
+          <article class="metric metric-waiting">
+            <div class="metric-icon">◷</div>
+            <div><span>Aguardando</span><strong id="m-aguardando">—</strong></div>
+          </article>
+        </section>
+
+        <section class="workspace">
+          <div class="workspace-heading">
+            <div>
+              <p class="eyebrow">Filiais</p>
+              <h3>Status dos retornos</h3>
+            </div>
+            <div class="toolbar">
+              <label class="search-box">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+                <input id="busca" type="search" placeholder="Buscar filial ou sigla" autocomplete="off" />
+              </label>
+              <div class="filter-group" id="filtros" aria-label="Filtrar por status">
+                <button class="filter active" data-status="TODOS" type="button">Todas <span id="f-todos">0</span></button>
+                <button class="filter" data-status="REJEITADO" type="button">Com erros <span id="f-rejeitadas">0</span></button>
+                <button class="filter" data-status="AGUARDANDO" type="button">Aguardando <span id="f-aguardando">0</span></button>
+                <button class="filter" data-status="APROVADO" type="button">Aprovadas <span id="f-aprovadas">0</span></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="table-shell">
+            <table>
+              <thead>
+                <tr>
+                  <th>Filial</th>
+                  <th>Entrega</th>
+                  <th>Status</th>
+                  <th>Pendências</th>
+                  <th>Última atualização</th>
+                  <th><span class="sr-only">Abrir detalhes</span></th>
+                </tr>
+              </thead>
+              <tbody id="lista-filiais"></tbody>
+            </table>
+            <div class="empty-state" id="vazio" hidden>
+              <div>⌕</div>
+              <strong>Nenhuma filial encontrada</strong>
+              <span>Tente outro termo ou filtro.</span>
+            </div>
+            <div class="loading-state" id="carregando">
+              <span class="spinner"></span>
+              <strong>Auditando os arquivos recebidos…</strong>
+              <small>Na primeira leitura, isso pode levar alguns segundos.</small>
+            </div>
+          </div>
+        </section>
+
+        <section class="warning-panel" id="alerta-desconhecidos" hidden>
+          <strong>Arquivos não identificados</strong>
+          <p>Há retornos que não puderam ser associados a uma filial.</p>
+          <div id="lista-desconhecidos"></div>
+        </section>
+        </section>
+
+        <section class="page" id="pagina-contatos" hidden>
+          <section class="contacts-hero">
+            <div>
+              <p class="eyebrow">Cadastro operacional</p>
+              <h2>Contatos e envios</h2>
+              <p class="hero-copy">Edite responsáveis, destinatários e cópias sem abrir o CSV.</p>
+            </div>
+            <div class="contact-actions">
+              <button class="secondary-button" id="restaurar-contatos" type="button" disabled>
+                ↶ Desfazer última alteração
+              </button>
+              <button class="primary-button" id="novo-contato" type="button">
+                ＋ Cadastrar filial
+              </button>
+            </div>
+          </section>
+
+          <section class="contact-metrics" aria-label="Resumo dos contatos">
+            <article><span>Configurações</span><strong id="c-cadastradas">—</strong><small>filiais com envio próprio</small></article>
+            <article><span>Pendências</span><strong id="c-pendencias">—</strong><small>cadastros que exigem atenção</small></article>
+            <article><span>Regras especiais</span><strong id="c-especiais">—</strong><small>anexada ou sem FKM</small></article>
+            <article><span>Endereços</span><strong id="c-enderecos">—</strong><small>destinatários e cópias</small></article>
+          </section>
+
+          <section class="workspace contacts-workspace">
+            <div class="workspace-heading">
+              <div>
+                <p class="eyebrow">Diretório de envio</p>
+                <h3>Filiais e responsáveis</h3>
+              </div>
+              <div class="toolbar">
+                <label class="search-box contacts-search">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+                  <input id="busca-contatos" type="search" placeholder="Filial, responsável ou e-mail" autocomplete="off" />
+                </label>
+                <div class="filter-group" id="filtros-contatos" aria-label="Filtrar contatos">
+                  <button class="filter active" data-contact-status="TODOS" type="button">Todas <span id="cf-todos">0</span></button>
+                  <button class="filter" data-contact-status="PENDENCIA" type="button">Pendências <span id="cf-pendencias">0</span></button>
+                  <button class="filter" data-contact-status="ESPECIAL" type="button">Especiais <span id="cf-especiais">0</span></button>
+                </div>
+              </div>
+            </div>
+
+            <div class="table-shell contacts-table-shell">
+              <table class="contacts-table">
+                <thead>
+                  <tr>
+                    <th>Filial</th>
+                    <th>Responsável</th>
+                    <th>Destinatários</th>
+                    <th>Cópias</th>
+                    <th>Entrega</th>
+                    <th>Status</th>
+                    <th><span class="sr-only">Editar</span></th>
+                  </tr>
+                </thead>
+                <tbody id="lista-contatos"></tbody>
+              </table>
+              <div class="empty-state" id="contatos-vazio" hidden>
+                <div>⌕</div>
+                <strong>Nenhum contato encontrado</strong>
+                <span>Tente outro termo ou filtro.</span>
+              </div>
+              <div class="loading-state" id="contatos-carregando">
+                <span class="spinner"></span>
+                <strong>Lendo o cadastro de contatos…</strong>
+                <small>Os dados vêm de dados/emails_filiais.csv.</small>
+              </div>
+            </div>
+          </section>
+
+          <section class="contacts-note">
+            <strong>Como as regras especiais funcionam</strong>
+            <p>Bertuzo é entregue junto com Campo Grande. Matriz não devolve FKM. Essas regras aparecem para consulta e permanecem protegidas contra edição acidental.</p>
+          </section>
+        </section>
+      </main>
+    </div>
+
+    <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+    <aside class="drawer" id="drawer" aria-hidden="true" aria-labelledby="drawer-title">
+      <header class="drawer-header">
+        <div>
+          <div class="drawer-kicker" id="drawer-sigla">—</div>
+          <h2 id="drawer-title">Detalhes da filial</h2>
+        </div>
+        <button class="icon-button" id="fechar-drawer" type="button" aria-label="Fechar detalhes">×</button>
+      </header>
+      <div class="drawer-body" id="drawer-conteudo"></div>
+    </aside>
+
+    <div class="drawer-backdrop" id="contato-backdrop" hidden></div>
+    <aside class="drawer contact-drawer" id="contato-drawer" aria-hidden="true" aria-labelledby="contato-drawer-title">
+      <header class="drawer-header">
+        <div>
+          <div class="drawer-kicker" id="contato-drawer-kicker">Cadastro de envio</div>
+          <h2 id="contato-drawer-title">Editar contato</h2>
+        </div>
+        <button class="icon-button" id="fechar-contato-drawer" type="button" aria-label="Fechar editor">×</button>
+      </header>
+      <form class="contact-form" id="form-contato">
+        <div class="contact-form-body">
+          <div class="form-alert" id="contato-form-alert" hidden></div>
+          <label class="form-field">
+            <span>Filial</span>
+            <select id="contato-filial" required></select>
+            <small>O identificador oficial usado para localizar a pasta da filial.</small>
+          </label>
+          <label class="form-field">
+            <span>Nome de exibição</span>
+            <input id="contato-nome" type="text" maxlength="100" required />
+            <small>Aparece no assunto e no corpo do e-mail.</small>
+          </label>
+          <label class="form-field">
+            <span>Responsável</span>
+            <input id="contato-responsavel" type="text" maxlength="160" />
+            <small>Informação administrativa; pode ficar em branco.</small>
+          </label>
+
+          <fieldset class="email-fieldset">
+            <legend>Destinatários principais</legend>
+            <p>É obrigatório manter pelo menos um endereço.</p>
+            <div class="email-chips" id="chips-destinatarios"></div>
+            <div class="email-add-row">
+              <input id="novo-destinatario" type="email" placeholder="nome@empresa.com.br" />
+              <button type="button" data-adicionar-email="destinatarios">Adicionar</button>
+            </div>
+          </fieldset>
+
+          <fieldset class="email-fieldset">
+            <legend>Cópias</legend>
+            <p>Endereços que também receberão o fechamento.</p>
+            <div class="email-chips" id="chips-cc"></div>
+            <div class="email-add-row">
+              <input id="novo-cc" type="email" placeholder="nome@empresa.com.br" />
+              <button type="button" data-adicionar-email="cc">Adicionar</button>
+            </div>
+          </fieldset>
+
+          <section class="delivery-preview" id="previsao-entrega"></section>
+        </div>
+        <footer class="contact-form-footer">
+          <button class="danger-button" id="excluir-contato" type="button">Excluir cadastro</button>
+          <div>
+            <button class="ghost-button" id="cancelar-contato" type="button">Cancelar</button>
+            <button class="primary-button" id="salvar-contato" type="submit">Salvar alterações</button>
+          </div>
+        </footer>
+      </form>
+    </aside>
+
+    <div class="drawer-backdrop" id="cobranca-backdrop" hidden></div>
+    <aside class="drawer billing-drawer" id="cobranca-drawer" aria-hidden="true" aria-labelledby="cobranca-title">
+      <header class="drawer-header"><div><div class="drawer-kicker">Cobrança de retornos</div><h2 id="cobranca-title">Filiais pendentes</h2></div><button class="icon-button" id="fechar-cobrancas" type="button" aria-label="Fechar">×</button></header>
+      <div class="billing-body">
+        <div class="billing-summary" id="billing-summary">Carregando pendências…</div>
+        <div class="channel-picker">
+          <label><input type="radio" name="canal-cobranca" value="email" checked /> <span><strong>E-mail individual</strong><small>Usa destinatários e cópias do cadastro.</small></span></label>
+          <label id="opcao-chat"><input type="radio" name="canal-cobranca" value="google_chat" /> <span><strong>Google Chat</strong><small>Envia um resumo ao espaço configurado.</small></span></label>
+        </div>
+        <div class="billing-list" id="lista-cobrancas"></div>
+        <div class="billing-warning">Revise a seleção. O envio é real e não pode ser desfeito.</div>
+      </div>
+      <footer class="billing-footer"><button class="ghost-button" id="cancelar-cobrancas" type="button">Cancelar</button><button class="primary-button" id="enviar-cobrancas" type="button">Enviar cobranças selecionadas</button></footer>
+    </aside>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

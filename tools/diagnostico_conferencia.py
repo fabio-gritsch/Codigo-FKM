@@ -50,7 +50,7 @@ FILIAL_ESTADO_ESPERADO = {
     "GRITSCH - POA": ["RS"],            # Porto Alegre - RS
     "GRITSCH - RDN": ["RO"],            # Rondônia - RO
     "GRITSCH - RVD": ["MT"],            # Rondonópolis? - MT
-    "GRITSCH - SAO PERUS": ["SP"],      # São Paulo - SP
+    "GRITSCH - SÃO (BASE)": ["SP"], # São Paulo - SP
     "GRITSCH - SNO": ["SP"],            # Sorocaba/SP? - SP
     "GRITSCH - SSA": ["BA"],            # Salvador - BA
 }

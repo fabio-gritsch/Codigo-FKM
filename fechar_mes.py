@@ -17,12 +17,12 @@ def executar_comando(comando, descricao):
     print("=" * 80)
 
     try:
-        # Usa o python do ambiente virtual (.venv)
-        python_exe = (
-            os.path.join(".venv", "bin", "python")
-            if os.path.exists(".venv")
-            else sys.executable
-        )
+        # Usa o python do ambiente virtual (.venv), respeitando o layout
+        # de cada SO: Scripts/python.exe no Windows, bin/python no POSIX.
+        venv_python = os.path.join(
+            ".venv", "Scripts", "python.exe"
+        ) if os.name == "nt" else os.path.join(".venv", "bin", "python")
+        python_exe = venv_python if os.path.exists(venv_python) else sys.executable
 
         # Executa o comando
         cmd = [python_exe, "-m", comando]

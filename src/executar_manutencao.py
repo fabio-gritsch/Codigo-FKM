@@ -11,7 +11,12 @@ from openpyxl import load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 # Importar função de normalização de filiais
-from src.filial_mapping import normalizar_filial
+from src.filial_mapping import (
+    aplicar_excecoes_manutencao,
+    aplicar_filial_manutencao,
+    normalizar_filial,
+    selecionar_colunas_de_saida,
+)
 
 
 def limpar_e_converter_numero(valor):
@@ -48,26 +53,102 @@ def tratar_dados(df):
     return df
 
 
-def substituir_freguesia_por_perus(df, coluna="FILIAL"):
-    """
-    Substitui SAO (FREGUESIA) por SAO (PERUS) na coluna especificada
-    """
+def normalizar_sao_paulo_base(df, coluna="FILIAL"):
+    """Consolida nomes históricos de São Paulo em SÃO (BASE)."""
     if coluna in df.columns:
-        df[coluna] = (
-            df[coluna]
-            .astype(str)
-            .str.replace("SAO (FREGUESIA)", "SAO (PERUS)", regex=False)
-        )
-        df[coluna] = (
-            df[coluna]
-            .astype(str)
-            .str.replace("SAO FREGUESIA", "SAO PERUS", regex=False)
-        )
-        print("🔄 SAO (FREGUESIA) substituído por SAO (PERUS)")
+        df[coluna] = df[coluna].apply(normalizar_filial)
+        print("🔄 São Paulo normalizada para SÃO (BASE)")
     return df
 
 
-def aplicar_excecoes_placa(df, coluna_filial="FILIAL", coluna_placa="Placa"):
+def alinhar_filial_ao_veiculo(df, coluna_filial="FILIAL"):
+    """Cobra a manutenção de quem é o veículo, não de onde o serviço foi feito.
+
+    A coluna FILIAL vem pronta da view do Bluefleet, que decide por OCORRÊNCIA:
+    serviço realizado em outra filial fica com quem executou. Isso contraria a
+    regra do fechamento — o custo segue o veículo, e só muda de filial quando
+    existe transferência registrada na data. Um carro de Rio Verde que faz
+    revisão em Perus continua sendo custo de Rio Verde.
+
+    Aqui TODAS as linhas são recalculadas pela mesma linha do tempo que o
+    combustível usa (HistoricoSituacaoVeiculos por IdVeiculo). A filial da
+    ocorrência continua na planilha, como informação, mas não decide mais.
+
+    Para manter um serviço com quem executou, use EXCECOES_MANUTENCAO (ou
+    EXCECOES_PNEUS / EXCECOES_LATARIA) — de propósito, caso a caso.
+    """
+    col_veiculo = "FilialOperacional"
+    col_data = "DataCriacao"
+    if not {col_veiculo, col_data}.issubset(df.columns):
+        return df
+
+    recorte = aplicar_filial_manutencao(
+        df.copy(),
+        {},
+        coluna_placa="Placa",
+        coluna_garagem=col_veiculo,
+        coluna_data=col_data,
+        coluna_id_veiculo="IdVeiculo",
+    )
+
+    # Rede de proteção: o recálculo usa o FilialOperacional do veículo como
+    # fallback, e ele pode ser uma unidade Referência (outra empresa do grupo),
+    # que não recebe FKM. Aceitar isso faria o item evaporar em silêncio.
+    nova = recorte["Filial_Final"]
+    eh_nao_operacional = nova.astype(str).str.upper().str.contains("REFER", na=False)
+    if eh_nao_operacional.any():
+        print(f"   🛡️  {int(eh_nao_operacional.sum())} item(ns) cairiam em unidade "
+              f"Referência no recálculo; mantida a filial original para não sumir do FKM.")
+        nova = nova.where(~eh_nao_operacional)
+
+    mudou = nova.notna() & (
+        nova.astype(str).str.strip().str.upper()
+        != df[coluna_filial].astype(str).str.strip().str.upper()
+    )
+    if mudou.any():
+        valor = float(df.loc[mudou, "ValorTotal"].sum()) if "ValorTotal" in df.columns else 0.0
+        print(f"   🔄 {int(mudou.sum())} item(ns) de manutenção reposicionados para a "
+              f"filial do veículo (R$ {valor:,.2f}).")
+        df.loc[nova.index[mudou], coluna_filial] = nova[mudou]
+
+    # Mantém a trilha que explica cada decisão na aba de dados brutos.
+    for coluna_auditoria in (
+        "IdVeiculo_Resolvido",
+        "Fonte_Filial_Final",
+        "Data_Transferencia_Referencia",
+        "Descricao_Transferencia_Referencia",
+    ):
+        if coluna_auditoria in recorte.columns:
+            df[coluna_auditoria] = recorte[coluna_auditoria]
+    return df
+
+
+def relatar_fora_do_fkm(df, coluna_filial="FILIAL"):
+    """Mostra o que não vai ser cobrado de filial nenhuma, com placa e valor.
+
+    Manutenção de unidade Referência (outra empresa do grupo) não entra em FKM.
+    Isso é regra antiga e correta, mas saía sem nenhuma linha na tela — e custo
+    que some calado é como uma divergência vira prejuízo: ninguém confere o que
+    não aparece.
+    """
+    if coluna_filial not in df.columns:
+        return
+    fora = df[df[coluna_filial].astype(str).str.upper().str.contains("REFER", na=False)]
+    if fora.empty:
+        return
+
+    print(f"\n⏭️  FORA DO FKM — unidades não operacionais (ninguém é cobrado por isto):")
+    total = 0.0
+    for filial, grupo in fora.groupby(coluna_filial):
+        valor = float(grupo["ValorTotal"].sum())
+        total += valor
+        placas = sorted(grupo["Placa"].astype(str).unique())
+        resumo = ", ".join(placas[:4]) + (f" (+{len(placas) - 4})" if len(placas) > 4 else "")
+        print(f"      - {filial}: R$ {valor:,.2f} em {len(grupo)} item(ns) · {resumo}")
+    print(f"      {'TOTAL FORA DO FKM:':<28} R$ {total:,.2f}")
+
+
+def _aplicar_excecoes_placa_legado(df, coluna_filial="FILIAL", coluna_placa="Placa"):
     """
     Aplica EXCECOES_FORCADAS e EXCECOES_MANUTENCAO (de src.filial_mapping) na
     manutenção, redirecionando os registros de cada placa para a filial correta.
@@ -82,9 +163,16 @@ def aplicar_excecoes_placa(df, coluna_filial="FILIAL", coluna_placa="Placa"):
             .str.upper()
         )
 
-    from src.filial_mapping import EXCECOES_FORCADAS, EXCECOES_MANUTENCAO
+    from src.filial_mapping import (
+        EXCECOES_FORCADAS_ATIVAS,
+        EXCECOES_LATARIA_ATIVAS,
+        EXCECOES_MANUTENCAO_ATIVAS,
+        EXCECOES_PNEUS_ATIVAS,
+    )
 
-    excecoes = {**EXCECOES_FORCADAS, **EXCECOES_MANUTENCAO}
+    # Os dicionários originais continuam preservados nos arquivos de
+    # configuração; cada versão ativa respeita sua própria chave de controle.
+    excecoes = {**EXCECOES_FORCADAS_ATIVAS, **EXCECOES_MANUTENCAO_ATIVAS}
     
     # Aplica para placas que estão na lista de exceções forçadas ou de manutenção
     for placa, filial_correta in excecoes.items():
@@ -98,7 +186,47 @@ def aplicar_excecoes_placa(df, coluna_filial="FILIAL", coluna_placa="Placa"):
             df.loc[mask, coluna_filial] = filial_correta
             print(f"   📍 Placa {placa} forçada para filial {filial_correta} ({registros_afetados} registros de manutenção ajustados)")
 
+    # Exceções por NATUREZA: movem só as linhas daquela natureza, deixando o
+    # resto da manutenção da placa onde está. Aplicadas DEPOIS das anteriores de
+    # propósito — são as regras mais específicas, então vencem para essas linhas.
+    for nome_regra, excecoes_natureza, palavra_chave, icone in (
+        ("EXCECOES_PNEUS", EXCECOES_PNEUS_ATIVAS, "PNEU", "🛞"),
+        ("EXCECOES_LATARIA", EXCECOES_LATARIA_ATIVAS, "LATARIA", "🎨"),
+    ):
+        if not excecoes_natureza:
+            continue
+        col_natureza = next(
+            (c for c in ("Natureza_Correta", "Natureza", "NaturezaFinanceira")
+             if c in df.columns),
+            None,
+        )
+        if col_natureza is None:
+            print(f"   ⚠️  {nome_regra} ignorada: coluna de natureza não encontrada.")
+            continue
+        da_natureza = df[col_natureza].astype(str).str.contains(
+            palavra_chave, case=False, na=False
+        )
+        for placa, filial_correta in excecoes_natureza.items():
+            if "Placa_Clean" in df.columns:
+                mask = (df["Placa_Clean"] == placa) & da_natureza
+            else:
+                mask = (df[coluna_placa] == placa) & da_natureza
+            if mask.sum() > 0:
+                df.loc[mask, coluna_filial] = filial_correta
+                print(f"   {icone} Placa {placa}: {int(mask.sum())} item(ns) de "
+                      f"{palavra_chave.title()} movidos para {filial_correta} "
+                      f"(o resto da manutenção não mudou)")
+
     return df
+
+
+def aplicar_excecoes_placa(df, coluna_filial="FILIAL", coluna_placa="Placa"):
+    """Compatibilidade: delega todas as exceções ao ponto central."""
+    return aplicar_excecoes_manutencao(
+        df,
+        coluna_filial=coluna_filial,
+        coluna_placa=coluna_placa,
+    )
 
 
 def gerar_resumos_manutencao(df_filial, nome_filial, caminho_saida):
@@ -306,6 +434,7 @@ else:
     try:
         print(f"\n🔄 Lendo o arquivo '{os.path.basename(arquivo_excel)}'...")
         df = pd.read_excel(arquivo_excel)
+        colunas_entrada = list(df.columns)
         print("✅ Leitura concluída com sucesso.")
 
         df = tratar_dados(df)
@@ -315,10 +444,12 @@ else:
             df[nome_coluna_filial] = df[nome_coluna_filial].apply(normalizar_filial)
             print("🔄 Filiais normalizadas (CWB ECT → CWB BASE)")
 
-        # Substituir SAO FREGUESIA por SAO PERUS
-        df = substituir_freguesia_por_perus(df, nome_coluna_filial)
+        # Consolidar nomes antigos de São Paulo na nova BASE
+        df = normalizar_sao_paulo_base(df, nome_coluna_filial)
 
         # Aplicar exceções forçadas de placas
+        df = alinhar_filial_ao_veiculo(df, nome_coluna_filial)
+        relatar_fora_do_fkm(df, nome_coluna_filial)
         df = aplicar_excecoes_placa(df, nome_coluna_filial, "Placa")
 
         if nome_coluna_filial not in df.columns:
@@ -336,6 +467,9 @@ else:
 
                 for idx, filial in enumerate(filiais_unicas, 1):
                     df_filial = df[df[nome_coluna_filial] == filial].copy()
+                    df_filial_saida = selecionar_colunas_de_saida(
+                        df_filial, colunas_entrada
+                    )
 
                     # Criar pasta da filial
                     pasta_filial = config.obter_caminho_saida_filial(filial)
@@ -362,7 +496,9 @@ else:
                             print(f"      ⚠️  Não foi possível remover: {e}")
                             continue
 
-                    gerar_resumos_manutencao(df_filial, filial, caminho_completo_saida)
+                    gerar_resumos_manutencao(
+                        df_filial_saida, filial, caminho_completo_saida
+                    )
                     print(f"      ✅ Concluído!")
 
                 print("\n" + "=" * 80)
@@ -382,7 +518,11 @@ else:
                 )
 
                 print(f"\n🔄 Salvando arquivo geral...")
-                df.to_excel(caminho_completo_geral, index=False, engine="openpyxl")
+                selecionar_colunas_de_saida(df, colunas_entrada).to_excel(
+                    caminho_completo_geral,
+                    index=False,
+                    engine="openpyxl",
+                )
                 print(f"✅ Arquivo geral salvo!")
 
                 print("\n" + "=" * 80)

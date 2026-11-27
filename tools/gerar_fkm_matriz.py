@@ -24,7 +24,10 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from src import config
-from src.filial_mapping import normalizar_filial, EXCECOES_FORCADAS
+from src.filial_mapping import (
+    EXCECOES_FORCADAS_ATIVAS as EXCECOES_FORCADAS,
+    normalizar_filial,
+)
 
 load_dotenv()
 

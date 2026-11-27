@@ -15,6 +15,8 @@ from dotenv import load_dotenv
 
 from src import config
 from src.executar_frota import obter_conexao_bluefleet
+from src.filial_mapping import APLICAR_EXCECOES_MANUAIS
+from src.frota_mapping import classificar_frota
 
 load_dotenv()
 
@@ -41,10 +43,23 @@ SQL_FILE_PATH = os.path.join(
 )
 
 
+_IDENTIFICADOR_POSTGRES = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def qualificar_objeto_dw(nome):
+    """Qualifica um objeto migrado do DW no schema configurado do BI."""
+    schema = os.getenv("DW_SCHEMA", "torre_controle")
+    if not _IDENTIFICADOR_POSTGRES.fullmatch(schema):
+        raise ValueError(f"DW_SCHEMA inválido: {schema!r}")
+    if not _IDENTIFICADOR_POSTGRES.fullmatch(nome):
+        raise ValueError(f"Nome de objeto PostgreSQL inválido: {nome!r}")
+    return f"{schema}.{nome}"
+
+
 def obter_conexao_dw():
-    """Retorna uma conexão psycopg2 com o PostgreSQL DW."""
+    """Retorna uma conexão com o DW migrado para o PostgreSQL BI."""
     host = os.getenv("DW_HOST")
-    port = os.getenv("DW_PORT", "5432")
+    port = os.getenv("DW_PORT", "64321")
     db = os.getenv("DW_NAME")
     user = os.getenv("DW_USER")
     pwd = os.getenv("DW_PASSWORD")
@@ -123,8 +138,11 @@ def extrair_manutencao(mes_nome, ano):
 def extrair_frota():
     print(f"\n🔄 Iniciando extração de FROTA ATIVA...")
 
-    query = """
+    if APLICAR_EXCECOES_MANUAIS:
+        # Bloco legado integralmente preservado para uma reativação controlada.
+        query = """
     SELECT
+        IdVeiculo,
         Placa,
         Modelo,
         CASE
@@ -140,6 +158,19 @@ def extrair_frota():
     ORDER BY
         FilialOperacional,
         Placa;
+    """
+    else:
+        query = """
+    SELECT
+        IdVeiculo,
+        Placa,
+        Modelo,
+        FilialOperacional,
+        SituacaoVeiculo
+    FROM dbo.Veiculos
+    WHERE SituacaoVeiculo <> 'Vendido'
+      AND FilialOperacional LIKE '%GRIT%'
+    ORDER BY FilialOperacional, Placa;
     """
     try:
         conn = obter_conexao_bluefleet()
@@ -157,6 +188,12 @@ def extrair_frota():
             df["Placa"] = df["Placa"].astype(str).str.replace("-", "", regex=False).str.strip().str.upper()
 
         print(f"✅ Extração de Frota concluída. {len(df)} veículos encontrados.")
+
+        # O Bluefleet não tem Grupo/Modelo Simplificado — vêm dos mapas da Torre.
+        # Sem isso o Frota MMAA.xlsx sai sem essas colunas e o relatório de KPIs
+        # descarta a frota inteira ("DataFrame de frota vazio").
+        df = classificar_frota(df)
+
         return df
     except Exception as e:
         print(f"❌ Erro ao extrair Frota do banco: {e}")
@@ -182,7 +219,7 @@ def extrair_combustivel(mes_nome, ano):
 
     query = f"""
     SELECT * 
-    FROM torre.vw_RelatorioFKM_Combustivel
+    FROM {qualificar_objeto_dw("torre__vw_relatoriofkm_combustivel")}
     WHERE "Data da transacao" >= '{data_inicio}' AND "Data da transacao" < '{data_fim}'
       AND "Status" = 'APROVADA'
       AND "Servico" = 'ABASTECIMENTO'
@@ -191,7 +228,7 @@ def extrair_combustivel(mes_nome, ano):
 
     try:
         conn = obter_conexao_dw()
-        print("   Conectado ao DW (PostgreSQL).")
+        print("   Conectado ao BI (PostgreSQL / DW migrado).")
 
         import warnings
 

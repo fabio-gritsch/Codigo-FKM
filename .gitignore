@@ -83,6 +83,12 @@ dados/historico/
 # Extrações brutas dos bancos usadas pelo relatório da Torre
 dados/cache/
 
+# Backups locais criados pelo editor de contatos do painel
+dados/backups/
+
+# Estado operacional e histórico de cobranças do painel local
+dados/painel/
+
 # Relatórios PDF gerados (saída do pipeline, não código-fonte)
 Torre_Controle_*.pdf
 

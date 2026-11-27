@@ -6,11 +6,11 @@
 
 ```
 ┌────────────────────────┐        ┌──────────────────────────┐
-│  SQL Server "Bluefleet"│        │  PostgreSQL "DW Torre"   │
-│  (host bi.bluefleet... )│        │  (192.168.0.37:5433)     │
+│  SQL Server "Bluefleet"│        │  PostgreSQL BI           │
+│  (host bi.bluefleet... )│        │  (192.168.0.40:64321)    │
 │  Frota, Manutenção      │        │  Combustível (TruckPag), │
-│  dbo.Veiculos           │        │  Pedágio, e-mails        │
-│  dbo.Movimentos         │        │  schema "torre"          │
+│  dbo.Veiculos           │        │  Pedágio                 │
+│  dbo.Movimentos         │        │  schema "torre_controle" │
 │  torre_vw_Fechamento... │        │  gold_truckpag_*         │
 │  dbo.LancamentosCom...  │        │  vw_RelatorioFKM_Comb.   │
 └──────────┬──────────────┘        └───────────┬──────────────┘
@@ -41,8 +41,7 @@ frota.py   resumos.py       manutencao.py          (Excel consolidado, 10 abas)
            └──► src/gerar_pdf_torre.py    (PDF semestral, conteudo_torre.yaml)
                      (layout/formatação compartilhados em src/torre_layout.py)
 
-   src/enviar_emails.py  ──► SMTP (destinatários vêm de torre.email_gritsch_filiais,
-                              NÃO de dados/emails_filiais.csv — ver nota abaixo)
+   src/enviar_emails.py  ──► SMTP (destinatários vêm de dados/emails_filiais.csv)
 ```
 
 O diagrama do [README.md](../README.md) raiz mostra a versão resumida deste mesmo fluxo.
@@ -63,21 +62,20 @@ Tabelas-base por trás da view (visíveis só no `.sql`, não referenciadas dire
 
 A conexão com esse banco é reimplementada **de forma independente em 3 lugares** (`src/filial_mapping.py`, `src/executar_frota.py`, `tools/gerar_fkm_matriz.py`) — nenhuma reusa uma função comum. Funciona, mas qualquer mudança de driver/porta precisa ser replicada nos três.
 
-### PostgreSQL "DW Torre" (`DW_HOST`/`DW_PORT`/`DW_NAME`/`DW_USER`/`DW_PASSWORD`, schema `torre`)
+### PostgreSQL BI — DW migrado (`DW_HOST`/`DW_PORT`/`DW_NAME`/`DW_USER`/`DW_PASSWORD`, schema em `DW_SCHEMA`)
 
-- `torre.vw_RelatorioFKM_Combustivel` — alimenta o arquivo `Combustivel MMAA.xlsx` que entra no pipeline de fechamento por filial.
-- `torre.gold_truckpag_combustivel`, `torre.gold_truckpag_pedagio` — fonte separada e mais granular, usada só pela Torre executiva (`torre_dados.py`), não pelo fechamento por filial.
-- `torre.email_gritsch_filiais` (colunas `filial_operacional`, `email_destino`, `email_cc`, `ativo`, `id`) — **fonte real** dos destinatários de e-mail. Ver aviso na seção seguinte.
+- `torre_controle.torre__vw_relatoriofkm_combustivel` — alimenta o arquivo `Combustivel MMAA.xlsx` que entra no pipeline de fechamento por filial.
+- `torre_controle.torre__gold_truckpag_combustivel`, `torre_controle.torre__gold_truckpag_pedagio` — fontes granulares usadas pela Torre executiva (`torre_dados.py`), não pelo fechamento por filial.
 
-A função canônica de conexão é `obter_conexao_dw()` em `src/extrair_dados_bluefleet.py` (reusada por `enviar_emails.py` e `torre_dados.py`), mas `tools/diagnostico_cobertura_b1.py` reimplementa a mesma coisa de novo.
+A função canônica de conexão é `obter_conexao_dw()` em `src/extrair_dados_bluefleet.py`, reutilizada por `torre_dados.py`. A função `qualificar_objeto_dw()` aplica o schema configurado e valida os identificadores.
 
-> ⚠️ O `.env` de exemplo no README lista `DW_SCHEMA=torre`, mas **nenhum código lê essa variável** — o schema `torre` está escrito direto nas strings SQL em todo lugar. Se um dia isso precisar mudar, é find-and-replace em vários arquivos, não uma variável de ambiente.
+O schema atual é `torre_controle`; os objetos mantêm o schema de origem no prefixo do nome, como `torre__gold_truckpag_combustivel`.
 
 ### SMTP (`SMTP_HOST`/`SMTP_PORT`/`SMTP_USER`/`SMTP_PASSWORD`)
 
 Usado só por `src/enviar_emails.py`.
 
-> ⚠️ **Armadilha operacional confirmada**: `dados/emails_filiais.csv` **não é lido por nenhum código** (confirmado por busca em todo o repositório). O script de envio consulta diretamente a tabela `torre.email_gritsch_filiais` no PostgreSQL. O CSV é mantido manualmente como referência humana, mas editá-lo **não muda para quem o e-mail é enviado**. Para adicionar/trocar destinatário, é preciso `UPDATE`/`INSERT` direto na tabela do banco.
+Os destinatários e cópias são lidos de `dados/emails_filiais.csv` por `src/enviar_emails.py`.
 
 ---
 
@@ -118,7 +116,7 @@ Usado só por `src/enviar_emails.py`.
 
 ### Envio de e-mails
 
-- **`src/enviar_emails.py`** — lê destinatários de `torre.email_gritsch_filiais` (não do CSV — ver aviso acima), anexa todos os `.xlsx` da pasta de cada filial em `Dados Tratados/[Mês Ano]/[Filial]/`.
+- **`src/enviar_emails.py`** — lê destinatários de `dados/emails_filiais.csv` e anexa os `.xlsx` da pasta de cada filial em `Dados Tratados/[Mês Ano]/[Filial]/`.
 
 ### Camada de carga do Excel
 

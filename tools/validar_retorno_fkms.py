@@ -4,18 +4,45 @@ Valida os arquivos preenchidos pelos gerentes de filiais contra os dados oficiai
 Detecta placas digitadas incorretamente, valores divergentes de combustível/Arla/manutenção e divergências de hodômetro.
 """
 
+import argparse
 import os
 import glob
+import sys
+import unicodedata
 import pandas as pd
 import numpy as np
 from src import config
-from src.filial_mapping import EXCECOES_MANUTENCAO
+from src.filial_mapping import (
+    canonizar_filial_excecao,
+    EXCECOES_COMBUSTIVEL_ATIVAS as EXCECOES_COMBUSTIVEL,
+    EXCECOES_FORCADAS_ATIVAS as EXCECOES_FORCADAS,
+    EXCECOES_MANUTENCAO_ATIVAS as EXCECOES_MANUTENCAO,
+    FILIAIS_SEM_FKM,
+    PLACAS_EXCLUIDAS_ATIVAS as PLACAS_EXCLUIDAS,
+)
+
+
+def _pasta_oficial_mes():
+    tratados = os.path.join(config.DIRETORIO_BASE_SAIDA, config.PASTA_PERIODO)
+    if os.path.isdir(tratados):
+        return tratados
+    return os.path.join(config.PROJECT_ROOT, "dados", "historico", config.PASTA_PERIODO)
 
 # Mapeamento do nome da filial preenchido na célula B2/F2 para a pasta oficial do sistema
 MAPA_FILIAIS_NOME_PASTA = {
     "Gritsch Blumenau": "GRITSCH - BLN",
     "Gritsch Brasília": "GRITSCH - BSB",
     "Gritsch Campo Grande": "GRITSCH - CGR",
+    # Filiais que não existem no cadastro do Bluefleet e só chegam ao
+    # fechamento pelas EXCECOES_FORCADAS. Sem estas linhas a auditoria não
+    # cobra o FKM delas nem reconhece o arquivo devolvido.
+    "Gritsch Bertuzo": "GRITSCH - BERTUZO",
+    "Bertuzo": "GRITSCH - BERTUZO",
+    "Gritsch Nova Alvorada": "GRITSCH - NAL",
+    "Gritsch NAL": "GRITSCH - NAL",
+    "Gritsch Santo Ângelo": "GRITSCH - GEL",
+    "Gritsch Santo Angelo": "GRITSCH - GEL",
+    "Gritsch GEL": "GRITSCH - GEL",
     "Gritsch Cascavel": "GRITSCH - CSC",
     "Gritsch Caxias do Sul": "GRITSCH - CXJ",
     "Gritsch Chapecó": "GRITSCH - CHA",
@@ -44,8 +71,9 @@ MAPA_FILIAIS_NOME_PASTA = {
     "Gritsch Porto Alegre": "GRITSCH - POA",
     "Gritsch Rondonópolis": "GRITSCH - RDN",
     "Gritsch Rio Verde": "GRITSCH - RVD",
-    "Gritsch São Paulo": "GRITSCH - SAO PERUS",
-    "Gritsch São Paulo Perus": "GRITSCH - SAO PERUS",
+    "Gritsch São Paulo": "GRITSCH - SAO BASE",
+    "Gritsch São Paulo Base": "GRITSCH - SAO BASE",
+    "Gritsch São Paulo Perus": "GRITSCH - SAO BASE",
     "Gritsch Sinop": "GRITSCH - SNO",
     "Gritsch Salvador": "GRITSCH - SSA",
     "Gritsch Santa Maria": "GRITSCH - RIA",
@@ -61,10 +89,60 @@ CYAN = "\033[96m"
 BOLD = "\033[1m"
 RESET = "\033[0m"
 
+
+def _chave_texto(valor):
+    """Texto comparável sem acento, pontuação ou diferença de caixa."""
+    texto = unicodedata.normalize("NFD", str(valor or "").upper())
+    texto = "".join(c for c in texto if unicodedata.category(c) != "Mn")
+    return "".join(c for c in texto if c.isalnum())
+
+
+def _arquivo_oficial(pasta, prefixo, nome_derivado):
+    """Localiza o arquivo mesmo se pasta e nome diferirem em acento.
+
+    São Paulo usa a pasta física ``SAO BASE`` e arquivos com ``SÃO BASE``.
+    O prefixo é suficiente para identificar cada arquivo dentro da pasta da
+    filial e também torna a auditoria tolerante a variações de pontuação.
+    """
+    esperado = os.path.join(pasta, f"{prefixo} - {nome_derivado}.xlsx")
+    if os.path.exists(esperado):
+        return esperado
+    candidatos = sorted(glob.glob(os.path.join(pasta, f"{prefixo} - *.xlsx")))
+    return candidatos[0] if candidatos else esperado
+
+# O contador de progresso usa "\r" para se sobrescrever: só faz sentido num
+# terminal. Redirecionado para arquivo, viraria uma linha gigante de lixo.
+_INTERATIVO = sys.stdout.isatty()
+
 # Filiais com manutenção por fora (fundo fixo, emergenciais sem NF)
 FILIAIS_MANUT_POR_FORA = [
     "Gritsch Rondonópolis"
 ]
+
+# ----------------------------------------------------------------------
+# Formatação numérica
+#
+# O relatório é lido por gestor de filial conferindo planilha, então número
+# sai no padrão brasileiro (1.234,56) e não no default do Python (1,234.56),
+# que já foi confundido com valor errado. Litro sai com sufixo "L" — antes
+# a tabela de correção imprimia "R$" na linha de litragem.
+# ----------------------------------------------------------------------
+def _num(valor, casas=2):
+    return f"{valor:,.{casas}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _brl(valor):
+    return f"R$ {_num(valor)}"
+
+
+def _litros(valor):
+    return f"{_num(valor)} L"
+
+
+def _normalizar_placas(serie):
+    """'SDU-9F94' -> 'SDU9F94' — mesma normalização usada no resto do script."""
+    return serie.astype(str).str.replace("-", "", regex=False).str.strip().str.upper()
+
 
 COLUNAS_COMB_PADRAO = ["Placa", "Litragem", "Valor total", "Combustivel", "Hodometro/Horimetro", "Hodometro/Horimetro anterior", "Data da transacao"]
 NOME_ABA_COMPRA_DIRETA = "Compra Direta (Fora TruckPag)"
@@ -116,7 +194,7 @@ def resumo_compra_direta_do_mes():
     de interpretar e gerava rejeição sem um jeito claro de corrigir — ver
     item 19 do DEBITO_TECNICO_E_RISCOS.md). Aqui só reporta quanto e onde,
     pra cobrar manualmente da filial certa."""
-    pasta_periodo = os.path.join(config.DIRETORIO_BASE_SAIDA, config.PASTA_PERIODO)
+    pasta_periodo = _pasta_oficial_mes()
     if not os.path.isdir(pasta_periodo):
         return []
 
@@ -141,12 +219,84 @@ def resumo_compra_direta_do_mes():
         valor_arla = float(df.loc[eh_arla, "Valor"].sum())
         if valor_combustivel <= 0 and valor_arla <= 0:
             continue
+        # Placas citadas na NF, quando quem lançou escreveu (coluna opcional:
+        # arquivos gerados antes de 11/09/2026 não têm).
+        placas = []
+        if "Placa (NF)" in df.columns:
+            for celula in df["Placa (NF)"].dropna().astype(str):
+                placas.extend(p.strip() for p in celula.split("·") if p.strip())
+
         resultados.append({
             "filial": nome_pasta,
             "combustivel": valor_combustivel,
             "arla": valor_arla,
+            "placas": sorted(set(placas)),
         })
     return resultados
+
+# A manutenção oficial do mês é a mesma para todas as filiais, mas era relida
+# do disco a cada FKM auditado (uma vez dentro de auditar_arquivo e outra na
+# exibição das exceções). Com 19 FKMs na pasta isso custava ~30s de leitura
+# repetida do mesmo .xlsx de 2.500 linhas, e o script ficava mudo nesse tempo —
+# parecia travado. Lê uma vez e reaproveita.
+_CACHE_MANUT_OFICIAL = None
+
+
+def _manutencao_oficial():
+    """Manutenção oficial do mês inteiro (todas as filiais), já com Placa_Clean.
+
+    Os consumidores só filtram este DataFrame, nunca o alteram — por isso pode
+    ser compartilhado sem cópia.
+    """
+    global _CACHE_MANUT_OFICIAL
+    if _CACHE_MANUT_OFICIAL is None:
+        df = pd.read_excel(config.ARQUIVO_ENTRADA_MANUTENCAO)
+        df["Placa_Clean"] = (
+            df["Placa"].astype(str).str.replace("-", "", regex=False).str.strip().str.upper()
+        )
+        _CACHE_MANUT_OFICIAL = df
+    return _CACHE_MANUT_OFICIAL
+
+
+# Situações do Bluefleet que justificam tirar o veículo do FKM. Qualquer outra
+# (LOCADO, DISPONÍVEL, USO INTERNO...) é veículo ativo, que a filial precisa
+# declarar. Serve para conferir a lista manual PLACAS_EXCLUIDAS contra o que o
+# cadastro diz hoje — ver _placas_excluidas_em_conflito().
+SITUACOES_INATIVAS = {
+    "VENDIDO",
+    "DISPONÍVEL PARA VENDA",
+    "DISPONIVEL PARA VENDA",
+    "EM DESMOBILIZAÇÃO",
+    "EM DESMOBILIZACAO",
+    "SINISTRO",
+}
+
+
+# Ordem de preferência da coluna de natureza no arquivo oficial de manutenção.
+# "Natureza_Correta" é a classificação reconciliada do fechamento; as outras são
+# só fallback para arquivos antigos que ainda não tenham essa coluna.
+_COLUNAS_NATUREZA = ("Natureza_Correta", "Natureza", "NaturezaFinanceira")
+
+
+def _coluna_natureza(df):
+    """Nome da coluna de natureza a usar, na ordem de confiabilidade."""
+    for nome in _COLUNAS_NATUREZA:
+        if nome in df.columns:
+            return nome
+    return None
+
+
+def _rotulo_natureza(valor):
+    """'03.03 - MANUTENÇÃO DE VEÍCULOS' -> 'MANUTENÇÃO DE VEÍCULOS'.
+
+    A Natureza_Correta vem com o código contábil na frente; no relatório o
+    código só ocupa espaço (mesma limpeza de torre_dados._limpar_natureza).
+    """
+    texto = str(valor).strip()
+    if " - " in texto:
+        texto = texto.split(" - ", 1)[1].strip()
+    return texto.upper()
+
 
 def auditar_arquivo(caminho_fkm, mes_ano_fkm):
     erros = []
@@ -158,7 +308,11 @@ def auditar_arquivo(caminho_fkm, mes_ano_fkm):
         "combustivel": [],
         "manutencao": [],
         "hodometro": [],
-        "manut_por_fora": []   # Manutenções com fundo fixo (emergenciais sem NF)
+        "manut_por_fora": [],  # Manutenções com fundo fixo (emergenciais sem NF)
+        # Erros que não viram linha de valor a corrigir (hodômetro trocado,
+        # soma de Km da própria planilha, custo de exceção): a exibição mostra
+        # a mensagem como está, em vez de repetir a lista inteira de erros.
+        "outros": []
     }
     
     # 1. Carregar o arquivo Excel
@@ -245,7 +399,11 @@ def auditar_arquivo(caminho_fkm, mes_ano_fkm):
     if not folder_name:
         return branch_name, [f"Filial '{branch_name}' identificada mas não está mapeada no sistema."], avisos, valores_corretos
         
-    branch_dir = os.path.join(config.DIRETORIO_BASE_SAIDA, config.PASTA_PERIODO, folder_name)
+    branch_dir = os.path.join(_pasta_oficial_mes(), folder_name)
+    if not os.path.isdir(branch_dir) and os.path.isdir(_pasta_oficial_mes()):
+        branch_dir = next((os.path.join(_pasta_oficial_mes(), nome)
+                           for nome in os.listdir(_pasta_oficial_mes())
+                           if canonizar_filial_excecao(nome) == canonizar_filial_excecao(folder_name)), branch_dir)
     
     if not os.path.exists(branch_dir):
         return branch_name, [f"Diretório oficial de fechamento não encontrado para esta filial: {branch_dir}"], avisos, valores_corretos
@@ -311,14 +469,24 @@ def auditar_arquivo(caminho_fkm, mes_ano_fkm):
                     
     # 4. Carregar dados oficiais gerados pelo sistema
     filial_acronym = folder_name.replace(" - ", "  ")
-    caminho_frota = os.path.join(branch_dir, f"Frota - {filial_acronym}.xlsx")
-    caminho_comb = os.path.join(branch_dir, f"Combustivel - {filial_acronym}.xlsx")
-    caminho_manut = os.path.join(branch_dir, f"Manutencao - {filial_acronym}.xlsx")
+    caminho_frota = _arquivo_oficial(branch_dir, "Frota", filial_acronym)
+    caminho_comb = _arquivo_oficial(branch_dir, "Combustivel", filial_acronym)
+    caminho_manut = _arquivo_oficial(branch_dir, "Manutencao", filial_acronym)
     
     df_frota = pd.read_excel(caminho_frota) if os.path.exists(caminho_frota) else pd.DataFrame(columns=["Placa"])
     df_comb = _ler_combustivel_oficial(caminho_comb)
     df_manut = pd.read_excel(caminho_manut) if os.path.exists(caminho_manut) else pd.DataFrame(columns=["Placa", "ValorTotal"])
     filial_abast_por_fora, filial_arla_por_fora = _compra_direta_info(caminho_comb)
+
+    # O arquivo oficial de frota termina com a linha-resumo "Total de
+    # Veículos". Nela, a quantidade ocupa a coluna Placa (ex.: 25), o que não
+    # pode participar da conferência contra as placas do FKM devolvido.
+    if (
+        not df_frota.empty
+        and str(df_frota.iloc[-1].get("IdVeiculo", "")).strip().upper()
+        == "TOTAL DE VEÍCULOS"
+    ):
+        df_frota = df_frota.iloc[:-1].copy()
     
     df_frota["Placa_Clean"] = df_frota["Placa"].astype(str).str.replace("-", "", regex=False).str.strip().str.upper()
     df_comb["Placa_Clean"] = df_comb["Placa"].astype(str).str.replace("-", "", regex=False).str.strip().str.upper()
@@ -462,18 +630,29 @@ def auditar_arquivo(caminho_fkm, mes_ano_fkm):
                 if diffs <= 2:
                     sugestoes.append(miss)
 
+            # Onde essa placa realmente está — quase sempre é de outra filial,
+            # e saber qual resolve o caso sem ninguém precisar procurar.
+            localizacao = _localizar_placa(extra)
+
             # Armazenar para exibição
             valores_corretos["placas_extras"].append({
                 "placa": extra,
-                "sugestao": sugestoes[0] if sugestoes else None
+                "sugestao": sugestoes[0] if sugestoes else None,
+                "localizacao": localizacao,
             })
 
             if sugestoes:
                 erros.append(f"Placa inválida/extra no FKM: '{extra}' (provável erro de digitação para: {sugestoes})")
+            elif localizacao:
+                erros.append(
+                    f"Placa '{extra}' não é de {branch_name} — {localizacao}. "
+                    f"Remova do FKM e cobre a declaração da filial correta."
+                )
             else:
                 erros.append(
-                    f"Placa inválida no FKM: '{extra}' não pertence à frota oficial de {branch_name} e não possui custos registrados. "
-                    f"Verifique se há erro de digitação ou se a frota oficial precisa ser atualizada."
+                    f"Placa '{extra}' não pertence a {branch_name} e não foi localizada na frota "
+                    f"nem nos custos do mês. Provável erro de digitação, veículo de terceiro, "
+                    f"ou frota oficial desatualizada."
                 )
                 
     # --- B. Validação de Combustível e Arla ---
@@ -610,17 +789,26 @@ def auditar_arquivo(caminho_fkm, mes_ano_fkm):
         Manut_Source_Total=("ValorTotal", "sum")
     ).reset_index()
 
-    # Tentar agrupar por Natureza no oficial se a coluna existir (Lataria/Mecânica/Pneus)
-    col_nat_oficial = None
-    for c in df_manut.columns:
-        if "natureza" in c.lower():
-            col_nat_oficial = c
-            break
+    # Detalhamento por natureza, que diz ao gestor em QUAL das três colunas do
+    # FKM (Lataria / Manutenção em Geral / Rodas e Pneus) o valor deve entrar.
+    #
+    # Tem de ser a Natureza_Correta, não a NaturezaFinanceira: a primeira é a
+    # classificação já reconciliada pelo mapeamento do fechamento (sql/Criacao -
+    # Relatorio Fechamento.sql), e é a que todo o resto do sistema usa — o
+    # "Resumo por Natureza" que a filial recebe, o relatório de KPIs, o FKM
+    # digital. A NaturezaFinanceira é a categoria crua do financeiro e diverge:
+    # em Agosto/2026, a placa SDU9F93 aparecia como "LATARIA E PINTURA" nela e
+    # como "MANUTENÇÃO DE VEÍCULOS" na Natureza_Correta, ou seja, a auditoria
+    # mandava o gestor preencher a coluna errada do FKM.
+    col_nat_oficial = _coluna_natureza(df_manut)
 
     dict_nat_oficial = {}
     if col_nat_oficial:
         for placa_c, df_p in df_manut.groupby("Placa_Clean"):
-            nat_str = ", ".join([f"{n}: R$ {v:.2f}" for n, v in df_p.groupby(col_nat_oficial)["ValorTotal"].sum().items() if v > 0])
+            soma = df_p.groupby(col_nat_oficial)["ValorTotal"].sum()
+            nat_str = " · ".join(
+                f"{_rotulo_natureza(n)}: {_brl(v)}" for n, v in soma.items() if v > 0
+            )
             dict_nat_oficial[placa_c] = nat_str
 
     df_fkm["Only_Manut_FKM"] = df_fkm["Lataria e Pintura"] + df_fkm["Manutenção em Geral"] + df_fkm["Rodas / Pneus"]
@@ -643,13 +831,13 @@ def auditar_arquivo(caminho_fkm, mes_ano_fkm):
             # Montar detalhamento das 3 colunas preenchidas pelo gerente
             partes_fkm = []
             if r["Lataria e Pintura"] > 0:
-                partes_fkm.append(f"Lataria: R$ {r['Lataria e Pintura']:.2f}")
+                partes_fkm.append(f"Lataria: {_brl(r['Lataria e Pintura'])}")
             if r["Manutenção em Geral"] > 0:
-                partes_fkm.append(f"Manut. Geral: R$ {r['Manutenção em Geral']:.2f}")
+                partes_fkm.append(f"Manut. Geral: {_brl(r['Manutenção em Geral'])}")
             if r["Rodas / Pneus"] > 0:
-                partes_fkm.append(f"Pneus: R$ {r['Rodas / Pneus']:.2f}")
-            
-            detalhe_fkm_str = " + ".join(partes_fkm) if partes_fkm else "Total: R$ 0.00"
+                partes_fkm.append(f"Pneus: {_brl(r['Rodas / Pneus'])}")
+
+            detalhe_fkm_str = " + ".join(partes_fkm) if partes_fkm else "nada preenchido"
             detalhe_oficial_str = dict_nat_oficial.get(placa, "")
             sufixo_oficial = f" ({detalhe_oficial_str})" if detalhe_oficial_str else ""
 
@@ -663,9 +851,23 @@ def auditar_arquivo(caminho_fkm, mes_ano_fkm):
                         "valor_fundo_fixo": diff_manut
                     })
                 else:
+                    valores_corretos["manutencao"].append({
+                        "placa": placa,
+                        "valor_fkm": r['Only_Manut_FKM'],
+                        "valor_oficial": r['Manut_Source_Total'],
+                        "detalhe_fkm": detalhe_fkm_str,
+                        "detalhe_oficial": detalhe_oficial_str,
+                    })
                     erros.append(f"Manutenção Placa {placa}: Valor preenchido MAIOR que o oficial! Preenchido: R$ {r['Only_Manut_FKM']:.2f} [{detalhe_fkm_str}] | Oficial: R$ {r['Manut_Source_Total']:.2f}{sufixo_oficial} (Dif: R$ {diff_manut:.2f})")
             else:
                 # Diferença negativa (FKM < Oficial) -> erro de lançamento/faltou nota
+                valores_corretos["manutencao"].append({
+                    "placa": placa,
+                    "valor_fkm": r['Only_Manut_FKM'],
+                    "valor_oficial": r['Manut_Source_Total'],
+                    "detalhe_fkm": detalhe_fkm_str,
+                    "detalhe_oficial": detalhe_oficial_str,
+                })
                 erros.append(f"Manutenção Placa {placa}: Valor preenchido MENOR que o oficial! Preenchido: R$ {r['Only_Manut_FKM']:.2f} [{detalhe_fkm_str}] | Oficial: R$ {r['Manut_Source_Total']:.2f}{sufixo_oficial} (Dif: R$ {diff_manut:.2f})")
             
     # --- D. Validação de Quilometragem (KM) ---
@@ -701,7 +903,10 @@ def auditar_arquivo(caminho_fkm, mes_ano_fkm):
                         trocado_com = outra_placa
                         break
                 if trocado_com:
-                    erros.append(f"Hodômetro Inicial Placa {placa}: Km Inicial preenchido ({k_ini_fkm:.0f}) parece pertencer à Placa '{trocado_com}' ({outro_val:.0f}).")
+                    msg = (f"Hodômetro Placa {placa}: o Km Inicial preenchido ({k_ini_fkm:,.0f}) "
+                           f"parece ser o da placa '{trocado_com}' ({outro_val:,.0f}) — odômetros trocados.")
+                    erros.append(msg)
+                    valores_corretos["outros"].append(msg)
                 # Divergências de km sem inversão são toleráveis - removido aviso
 
         # 2. Checar Km Final - divergências toleráveis, removido aviso
@@ -711,16 +916,18 @@ def auditar_arquivo(caminho_fkm, mes_ano_fkm):
             placa = r["Placa_Clean"]
             diff_calc = abs((r["Km Final"] - r["Km Inicial"]) - r["Total de Km"])
             if diff_calc > 1.0: # Margem de tolerância
-                erros.append(f"Cálculo Km Placa {placa}: Km Final ({r['Km Final']:.0f}) - Km Inicial ({r['Km Inicial']:.0f}) = {(r['Km Final'] - r['Km Inicial']):.0f}, mas a coluna Total Km diz {r['Total de Km']:.0f}.")
+                msg = (f"Cálculo de Km Placa {placa}: {r['Km Final']:,.0f} (final) - {r['Km Inicial']:,.0f} (inicial) "
+                       f"= {(r['Km Final'] - r['Km Inicial']):,.0f} km, mas a coluna 'Total de Km' diz {r['Total de Km']:,.0f} km.")
+                erros.append(msg)
+                valores_corretos["outros"].append(msg)
                 
     # --- E. Verificar placas de EXCECOES_MANUTENCAO que têm custo NF mas não foram declaradas no FKM ---
     # Carregar manutenção oficial completa (não filtrada por filial) para checar exceções
-    df_manut_raw = pd.read_excel(config.ARQUIVO_ENTRADA_MANUTENCAO)
-    df_manut_raw["Placa_Clean"] = df_manut_raw["Placa"].astype(str).str.replace("-", "", regex=False).str.strip().str.upper()
+    df_manut_raw = _manutencao_oficial()
 
     def _sigla(nome):
         """Extrai e normaliza a sigla de um nome de filial para comparação."""
-        return nome.split("- ")[-1].strip().upper().replace("(", "").replace(")", "").replace(" ", "")
+        return _chave_texto(nome.split("- ")[-1])
 
     for placa_exc, filial_exc in EXCECOES_MANUTENCAO.items():
         # Só verificar se o FKM auditado é da filial destino desta exceção (compara por sigla)
@@ -751,21 +958,228 @@ def auditar_arquivo(caminho_fkm, mes_ano_fkm):
         if abs(valor_fkm_dec - valor_nf) > 1.0:
             itens = df_exc["DescricaoItem"].tolist() if "DescricaoItem" in df_exc.columns else []
             itens_str = " | ".join(itens[:3]) + (f" (+{len(itens)-3} itens)" if len(itens) > 3 else "")
-            erros.append(
-                f"⚠️  CUSTO DE EXCEÇÃO NÃO DECLARADO — Placa {placa_exc}: "
-                f"Manutenção realizada em outra filial e redirecionada para {filial_exc} via mapeamento. "
-                f"Sistema (NF): R$ {valor_nf:,.2f} | FKM declarado: R$ {valor_fkm_dec:,.2f}. "
-                f"Itens: {itens_str}. "
-                f"O gestor deve declarar R$ {valor_nf:,.2f} no FKM desta placa."
+            msg = (
+                f"CUSTO DE EXCEÇÃO NÃO DECLARADO — Placa {placa_exc}: manutenção feita em outra "
+                f"filial e redirecionada para {filial_exc}. Sistema (NF): {_brl(valor_nf)} | "
+                f"declarado no FKM: {_brl(valor_fkm_dec)}. Itens: {itens_str}. "
+                f"Declarar {_brl(valor_nf)} no FKM desta placa."
             )
+            erros.append(msg)
+            valores_corretos["outros"].append(msg)
 
     return branch_name, erros, avisos, valores_corretos
 
-def main():
+
+def _filiais_esperadas():
+    """Filiais que deveriam devolver FKM neste mês.
+
+    A fonte é a pasta do fechamento: se o mês gerou planilha para a filial,
+    é dela que se espera retorno. Filial sem pasta (sem movimento no mês) não
+    entra na cobrança.
+    """
+    pasta_mes = _pasta_oficial_mes()
+    if not os.path.isdir(pasta_mes):
+        return set()
+    # FILIAIS_SEM_FKM ficam de fora: têm pasta, mas não há gestor que devolva
+    # o arquivo, então cobrá-las seria ruído fixo em todo fechamento.
+    conhecidas = set(MAPA_FILIAIS_NOME_PASTA.values()) - FILIAIS_SEM_FKM
+    esperadas = set()
+    for nome in os.listdir(pasta_mes):
+        if not os.path.isdir(os.path.join(pasta_mes, nome)):
+            continue
+        equivalente = next((c for c in sorted(conhecidas)
+                            if canonizar_filial_excecao(c) == canonizar_filial_excecao(nome)), None)
+        if equivalente:
+            esperadas.add(equivalente)
+    return esperadas
+
+
+_CACHE_LOCALIZACAO = None
+
+
+def limpar_caches_auditoria():
+    """Força a próxima auditoria a reler os arquivos oficiais do mês."""
+    global _CACHE_MANUT_OFICIAL, _CACHE_LOCALIZACAO
+    _CACHE_MANUT_OFICIAL = None
+    _CACHE_LOCALIZACAO = None
+
+
+def _mapa_localizacao_placas():
+    """Placa normalizada → onde ela está, segundo a frota oficial do mês.
+
+    Uma placa digitada no FKM que não é da filial quase sempre é de outra
+    filial. Dizer qual poupa o gestor de sair caçando de quem é o veículo.
+    """
+    global _CACHE_LOCALIZACAO
+    if _CACHE_LOCALIZACAO is not None:
+        return _CACHE_LOCALIZACAO
+
+    mapa = {}
+    pasta_mes = _pasta_oficial_mes()
+    gerais = sorted(
+        glob.glob(os.path.join(pasta_mes, "* FROTA GRITSCH TRANSPORTES GERAL.xlsx"))
+    )
+    # Prefere a frota já processada pelo fechamento: ela contém a alocação
+    # temporal por IdVeiculo e pode listar a mesma placa em duas filiais quando
+    # houve transferência durante o mês. O arquivo de entrada/cadastro atual é
+    # apenas fallback quando a etapa de frota ainda não foi executada.
+    caminho = gerais[-1] if gerais else config.ARQUIVO_ENTRADA_FROTA
+    if caminho and os.path.exists(caminho):
+        try:
+            df = pd.read_excel(caminho)
+            df["_Placa_Auditoria"] = (
+                df["Placa"].astype(str).str.replace("-", "", regex=False).str.strip().str.upper()
+            )
+            for placa, linhas in df.groupby("_Placa_Auditoria"):
+                linha = linhas.iloc[0]
+                filiais = sorted({
+                    str(v).strip()
+                    for v in linhas.get("FilialOperacional", pd.Series(dtype=object)).dropna()
+                    if str(v).strip()
+                })
+                mapa[placa] = {
+                    "filial": " / ".join(filiais),
+                    "modelo": str(linha.get("Modelo") or "").strip(),
+                    "situacao": str(linha.get("SituacaoVeiculo") or "").strip(),
+                }
+        except Exception as e:
+            print(f"⚠️  Não foi possível ler a frota para localizar placas: {e}")
+
+    _CACHE_LOCALIZACAO = mapa
+    return mapa
+
+
+def _localizar_placa(placa):
+    """Frase curta dizendo de quem é a placa. None quando não dá para afirmar."""
+    info = _mapa_localizacao_placas().get(placa)
+    partes = []
+
+    if info and info["filial"]:
+        texto = f"é de {info['filial']}"
+        detalhe = ", ".join(d for d in (info["modelo"], info["situacao"]) if d)
+        if detalhe:
+            texto += f" ({detalhe})"
+        partes.append(texto)
+
+    if EXCECOES_FORCADAS.get(placa):
+        partes.append(f"exceção forçada para {EXCECOES_FORCADAS[placa]}")
+    if EXCECOES_COMBUSTIVEL.get(placa):
+        partes.append(f"combustível redirecionado para {EXCECOES_COMBUSTIVEL[placa]}")
+    if EXCECOES_MANUTENCAO.get(placa):
+        partes.append(f"manutenção redirecionada para {EXCECOES_MANUTENCAO[placa]}")
+    if placa in PLACAS_EXCLUIDAS:
+        situacao = (info or {}).get("situacao", "").strip().upper()
+        if situacao and situacao not in SITUACOES_INATIVAS:
+            # A lista PLACAS_EXCLUIDAS é manual e não tem data nem motivo; o
+            # cadastro é a fonte viva. Quando os dois discordam, dizer as duas
+            # coisas — antes o relatório afirmava "venda/sinistro" para um
+            # veículo que o Bluefleet mostra LOCADO e em uso.
+            partes.append(
+                f"⚠ está em PLACAS_EXCLUIDAS, mas o cadastro diz {situacao} — lista desatualizada"
+            )
+        else:
+            partes.append("consta como excluída da frota (venda/sinistro)")
+
+    return " · ".join(partes) if partes else None
+
+
+def _casa_filtro(texto, filtro):
+    """True se o filtro digitado aparece no texto, ignorando caixa.
+
+    Regra única do --filial, usada por todas as seções do relatório para que
+    nenhuma escape do filtro e mostre dados de outra filial.
+    """
+    if not filtro:
+        return True
+    return filtro.strip().upper() in str(texto or "").upper()
+
+
+def _corresponde_filial(resultado, filtro):
+    """Casa o filtro digitado com o resultado da auditoria.
+
+    Aceita a sigla (BLN), o nome da pasta (GRITSCH - BLN) ou o nome da filial
+    no FKM (Gritsch Blumenau) — em qualquer caixa.
+    """
+    filial = resultado.get("filial")
+    return _casa_filtro(filial, filtro) or _casa_filtro(
+        MAPA_FILIAIS_NOME_PASTA.get(filial), filtro
+    )
+
+
+def listar_arquivos_retorno(pasta_retorno=None):
+    """Lista somente FKMs válidos para auditoria, na ordem de processamento."""
+    pasta_retorno = pasta_retorno or os.path.join(
+        config.PROJECT_ROOT, "dados", "retornados"
+    )
+    if not os.path.isdir(pasta_retorno):
+        return []
+    return sorted(
+        a
+        for a in glob.glob(os.path.join(pasta_retorno, "**", "*.xls"), recursive=True)
+        if "Zone.Identifier" not in a
+        and not os.path.basename(a).startswith("~$")
+        and not os.path.basename(a).startswith(".")
+        and not a.endswith(".bak")
+    )
+
+
+def coletar_resultados_auditoria(pasta_retorno=None, progresso=None):
+    """Executa a auditoria e devolve dados estruturados, sem imprimir relatório.
+
+    Esta é a fonte compartilhada entre o relatório de terminal e o painel web.
+    ``progresso``, quando informado, recebe ``(indice, total, nome_arquivo)``.
+    """
+    pasta_retorno = pasta_retorno or os.path.join(
+        config.PROJECT_ROOT, "dados", "retornados"
+    )
+    arquivos = listar_arquivos_retorno(pasta_retorno)
+
+    mes_ano_cod = f"{config.obter_numero_mes()}{config.ANO[-2:]}"
+    resultados = []
+    total = len(arquivos)
+    for indice, caminho in enumerate(arquivos, 1):
+        nome_arquivo = os.path.basename(caminho)
+        if progresso:
+            progresso(indice, total, nome_arquivo)
+        branch_name, erros, avisos, valores_corretos = auditar_arquivo(
+            caminho, mes_ano_cod
+        )
+        resultados.append(
+            {
+                "arquivo": nome_arquivo,
+                "caminho": caminho,
+                "modificado_em": os.path.getmtime(caminho),
+                "filial": branch_name or "Desconhecido",
+                "status": "REJEITADO" if erros else "APROVADO",
+                "erros": erros,
+                "avisos": avisos,
+                "valores_corretos": valores_corretos,
+            }
+        )
+
+    esperadas = _filiais_esperadas()
+    recebidas = {
+        MAPA_FILIAIS_NOME_PASTA.get(r["filial"])
+        for r in resultados
+        if MAPA_FILIAIS_NOME_PASTA.get(r["filial"])
+    }
+    return {
+        "pasta_retorno": pasta_retorno,
+        "arquivos": arquivos,
+        "resultados": resultados,
+        "esperadas": esperadas,
+        "recebidas": recebidas,
+        "faltantes": esperadas - recebidas,
+    }
+
+
+def main(filial=None, detalhado=False):
     print("=" * 80)
     print(f"🕵️  SISTEMA DE AUDITORIA E VALIDAÇÃO DE RETORNOS DE FKM - {config.MES}/{config.ANO}")
+    if filial:
+        print(f"🔎 Filtrando pela filial: {filial}")
     print("=" * 80)
-    
+
     pasta_retorno = os.path.join(config.PROJECT_ROOT, "dados", "retornados")
     
     if not os.path.exists(pasta_retorno):
@@ -774,45 +1188,67 @@ def main():
         return
         
     # Buscar apenas arquivos .xls (formato antigo do Excel, não .xlsx)
-    arquivos = glob.glob(os.path.join(pasta_retorno, "*.xls"))
-    # Filtrar arquivos temporários ou metadados de sistema (como Zone.Identifier ou arquivos temporários do Office)
-    arquivos = [
-        a for a in arquivos
-        if "Zone.Identifier" not in a
-        and not os.path.basename(a).startswith("~$")
-        and not os.path.basename(a).startswith(".")
-        and not a.endswith(".bak")
-    ]
+    arquivos = listar_arquivos_retorno(pasta_retorno)
     
     if not arquivos:
         print(f"⚠️  Nenhum arquivo FKM (.xls) localizado na pasta dados/retornados/.")
+        # Mesmo sem nada para auditar, vale dizer de quem se espera retorno —
+        # é a pergunta que se faz no começo do mês, antes do primeiro FKM chegar.
+        esperadas = _filiais_esperadas()
+        if esperadas:
+            siglas = sorted(f.replace("GRITSCH - ", "") for f in esperadas)
+            print(f"\n⏳ Aguardando o FKM de {len(siglas)} filial(is) de {config.MES}/{config.ANO}:")
+            for i in range(0, len(siglas), 8):
+                print(f"     {', '.join(siglas[i:i + 8])}")
         return
         
-    mes_ano_cod = f"{config.obter_numero_mes()}{config.ANO[-2:]}" # Ex: 0526
-
     # Processar todos os arquivos primeiro (silenciosamente)
-    resultados = []
+    # Auditar leva alguns segundos por arquivo (lê o FKM e os oficiais da
+    # filial). Sem nenhum sinal na tela, a espera parecia travamento — daí o
+    # contador, que se apaga assim que o relatório começa.
+    total_arquivos = len(arquivos)
+    print(f"\n🔎 Auditando {total_arquivos} FKM(s) de dados/retornados/...")
 
-    for arq in sorted(arquivos):
-        nome_arq = os.path.basename(arq)
-        branch_name, erros, avisos, valores_corretos = auditar_arquivo(arq, mes_ano_cod)
+    def _progresso(indice, total, nome_arq):
+        if _INTERATIVO:
+            print(
+                f"   [{indice}/{total}] {nome_arq[:56]:<56}",
+                end="\r",
+                flush=True,
+            )
 
-        # Status binário: APROVADO (sem erros) ou REJEITADO (com erros)
-        # Avisos são apenas informativos e NÃO afetam o status
-        status = "REJEITADO" if erros else "APROVADO"
+    coleta = coletar_resultados_auditoria(
+        pasta_retorno, progresso=_progresso
+    )
+    resultados = coleta["resultados"]
 
-        resultados.append({
-            "arquivo": nome_arq,
-            "filial": branch_name or "Desconhecido",
-            "status": status,
-            "erros": erros,
-            "avisos": avisos,
-            "valores_corretos": valores_corretos
-        })
+    if _INTERATIVO:
+        print(f"   {' ' * 72}", end="\r")  # limpa a linha do contador
+
+    # Quem já devolveu — calculado antes de qualquer filtro, para o resumo do
+    # fim continuar mostrando o panorama do mês inteiro mesmo com --filial.
+    esperadas = coleta["esperadas"]
+    recebidas = coleta["recebidas"]
+    faltantes = sorted(coleta["faltantes"])
+
+    if filial:
+        resultados = [r for r in resultados if _corresponde_filial(r, filial)]
+        if not resultados:
+            # Segue adiante de propósito: sem o FKM ainda não há o que auditar,
+            # mas as pendências conhecidas da filial (compra direta, exceções de
+            # manutenção) são exatamente o que se quer ver para cobrá-la.
+            print(f"\n⚠️  Nenhum FKM de '{filial}' recebido ainda "
+                  f"({len(arquivos)} arquivo(s) na pasta, de outras filiais).")
+            print("   Abaixo, o que já se sabe que esta filial precisa declarar.")
 
     # Separar por status (apenas aprovados e rejeitados)
     aprovados = [r for r in resultados if r["status"] == "APROVADO"]
     rejeitados = [r for r in resultados if r["status"] == "REJEITADO"]
+
+    # Somatório do que ainda falta declarar / do que foi declarado a mais,
+    # acumulado por filial e repetido no resumo final.
+    total_a_corrigir = 0.0
+    total_a_estornar = 0.0
 
     # ========== EXIBIR APROVADOS ==========
     if aprovados:
@@ -830,43 +1266,9 @@ def main():
         print(f"{RED}{'=' * 80}{RESET}")
 
         for r in rejeitados:
-            print(f"\n{RED}{'─' * 80}{RESET}")
-            print(f"📄 {r['arquivo']}")
-            print(f"   Filial: {BOLD}{r['filial']}{RESET}")
-            print(f"{RED}{'─' * 80}{RESET}")
-
-            print(f"\n{RED}❌ ERROS ({len(r['erros'])}):${RESET}")
-            for err in r["erros"]:
-                print(f"  • {err}")
-
-            # Exibir valores para correção
-            valores = r["valores_corretos"]
-            if valores and (valores["placas_faltantes"] or valores["placas_extras"] or valores["combustivel"]):
-                print(f"\n{BLUE}📋 VALORES PARA CORREÇÃO:{RESET}")
-
-                if valores["placas_faltantes"]:
-                    print(f"\n  {BOLD}🚗 PLACAS FALTANTES:{RESET}")
-                    for p in valores["placas_faltantes"]:
-                        print(f"    • {p['placa']} - {p['modelo']}")
-                        if p['litros'] > 0 or p['valor_comb'] > 0:
-                            print(f"      Combustível: {p['litros']:.2f}L = R$ {p['valor_comb']:.2f}")
-                        if p['arla'] > 0:
-                            print(f"      Arla: R$ {p['arla']:.2f}")
-                        if p['manutencao'] > 0:
-                            print(f"      Manutenção: R$ {p['manutencao']:.2f}")
-
-                if valores["placas_extras"]:
-                    print(f"\n  {BOLD}⚠️  PLACAS EXTRAS:{RESET}")
-                    for p in valores["placas_extras"]:
-                        if p['sugestao']:
-                            print(f"    • {p['placa']} → Corrigir para: {p['sugestao']}")
-                        else:
-                            print(f"    • {p['placa']} → Remover")
-
-                if valores["combustivel"]:
-                    print(f"\n  {BOLD}⛽ COMBUSTÍVEL:{RESET}")
-                    for c in valores["combustivel"]:
-                        print(f"    • {c['placa']} - {c['tipo']}: {c['valor_fkm']:.2f} → {c['valor_oficial']:.2f}")
+            falta, sobra = _exibir_filial_rejeitada(r, detalhado=detalhado)
+            total_a_corrigir += falta
+            total_a_estornar += sobra
 
     # ========== MANUTENÇÕES COM FUNDO FIXO ==========
     filiais_com_manut_fora = []
@@ -890,20 +1292,21 @@ def main():
 
             total_filial_fundo_fixo = 0
 
-            print(f"  {'Placa':<12} {'Oficial (NF)':<15} {'FKM Total':<15} {'Fundo Fixo':<15}")
+            print(f"  {'Placa':<12}{'Oficial (NF)':>16}{'No FKM':>16}{'Fundo fixo':>16}")
             print(f"  {'-' * 60}")
 
             for manut in r["valores_corretos"]["manut_por_fora"]:
                 total_filial_fundo_fixo += manut['valor_fundo_fixo']
                 total_geral_fundo_fixo += manut['valor_fundo_fixo']
 
-                print(f"  {manut['placa']:<12} R$ {manut['valor_oficial']:>10.2f}  R$ {manut['valor_fkm']:>10.2f}  R$ {manut['valor_fundo_fixo']:>10.2f}")
+                print(f"  {manut['placa']:<12}{_brl(manut['valor_oficial']):>16}"
+                      f"{_brl(manut['valor_fkm']):>16}{_brl(manut['valor_fundo_fixo']):>16}")
 
             print(f"  {'-' * 60}")
-            print(f"  {'TOTAL FILIAL:':<28} {'':<15} R$ {total_filial_fundo_fixo:>10.2f}\n")
+            print(f"  {'TOTAL DA FILIAL:':<44}{_brl(total_filial_fundo_fixo):>16}\n")
 
         print(f"{YELLOW}{'=' * 80}{RESET}")
-        print(f"{YELLOW}{BOLD}💰 TOTAL GERAL FUNDO FIXO: R$ {total_geral_fundo_fixo:,.2f}{RESET}")
+        print(f"{YELLOW}{BOLD}💰 TOTAL GERAL FUNDO FIXO: {_brl(total_geral_fundo_fixo)}{RESET}")
         print(f"{YELLOW}{'=' * 80}{RESET}")
 
     # ========== COMPRA DIRETA DO MÊS (fora da TruckPag) ==========
@@ -911,27 +1314,38 @@ def main():
     # rede credenciada este mês, direto da aba oficial. Não confere contra o
     # que o gestor declarou no FKM (ver resumo_compra_direta_do_mes()).
     compra_direta = resumo_compra_direta_do_mes()
+    if filial:
+        compra_direta = [c for c in compra_direta if _casa_filtro(c["filial"], filial)]
 
     if compra_direta:
         print(f"\n{CYAN}{'=' * 80}{RESET}")
         print(f"{CYAN}{BOLD}⛽ COMPRA DIRETA DO MÊS (Fora da TruckPag){RESET}")
         print(f"{CYAN}{'=' * 80}{RESET}")
-        print(f"{CYAN}Informativo — não confere contra o FKM, só aponta filial e valor pra cobrança{RESET}\n")
+        print(f"{CYAN}Informativo — não confere contra o FKM, só aponta filial e valor pra cobrança.")
+        print(f"A placa só aparece quando quem lançou a nota fiscal a escreveu no texto;")
+        print(f"sem ela, cobre a filial e pergunte de qual veículo foi o abastecimento.{RESET}\n")
 
-        print(f"  {'Filial':<22} {'Combustível':>15} {'Arla':>13} {'Total':>15}")
-        print(f"  {'-' * 68}")
+        print(f"  {'Filial':<22}{'Combustível':>16}{'Arla':>16}{'Total':>16}")
+        print(f"  {'-' * 70}")
         total_combustivel_mes = total_arla_mes = 0.0
         for item in compra_direta:
             total_item = item["combustivel"] + item["arla"]
             total_combustivel_mes += item["combustivel"]
             total_arla_mes += item["arla"]
-            print(f"  {item['filial']:<22} R$ {item['combustivel']:>10,.2f}  R$ {item['arla']:>8,.2f}  R$ {total_item:>10,.2f}")
-        print(f"  {'-' * 68}")
-        print(f"  {'TOTAL:':<22} R$ {total_combustivel_mes:>10,.2f}  R$ {total_arla_mes:>8,.2f}  R$ {total_combustivel_mes + total_arla_mes:>10,.2f}")
+            print(f"  {item['filial']:<22}{_brl(item['combustivel']):>16}"
+                  f"{_brl(item['arla']):>16}{_brl(total_item):>16}")
+            if item.get("placas"):
+                print(f"      {CYAN}↳ placa(s) citada(s) na NF: {' · '.join(item['placas'])}{RESET}")
+        print(f"  {'-' * 70}")
+        print(f"  {'TOTAL:':<22}{_brl(total_combustivel_mes):>16}"
+              f"{_brl(total_arla_mes):>16}{_brl(total_combustivel_mes + total_arla_mes):>16}")
         print(f"{CYAN}{'=' * 80}{RESET}")
 
     # ========== CUSTOS DE EXCEÇÃO PENDENTES (independente dos FKMs recebidos) ==========
-    _exibir_excecoes_manutencao_pendentes(resultados)
+    _exibir_excecoes_manutencao_pendentes(resultados, filial=filial)
+
+    # ========== PLACAS EXCLUÍDAS QUE O CADASTRO MOSTRA ATIVAS ==========
+    _exibir_placas_excluidas_em_conflito(filial=filial)
 
     # ========== RESUMO FINAL ==========
     print(f"\n{'=' * 80}")
@@ -939,25 +1353,292 @@ def main():
     print(f"{'=' * 80}")
     print(f"  {GREEN}✅ Aprovados: {len(aprovados)}{RESET}")
     print(f"  {RED}🚨 Rejeitados: {len(rejeitados)}{RESET}")
+    if total_a_corrigir:
+        print(f"  {RED}💰 Falta declarar nos FKMs rejeitados: {BOLD}{_brl(total_a_corrigir)}{RESET}")
+    if total_a_estornar:
+        print(f"  {YELLOW}💰 Declarado a mais nos FKMs rejeitados: {BOLD}{_brl(total_a_estornar)}{RESET}")
+    if esperadas:
+        if faltantes:
+            print(f"  {YELLOW}⏳ Não recebidos: {len(faltantes)} de {len(esperadas)}{RESET}")
+            siglas = [f.replace("GRITSCH - ", "") for f in faltantes]
+            # Quebra a lista em linhas curtas para caber no terminal sem rolar.
+            for i in range(0, len(siglas), 8):
+                rotulo = "     Faltam:" if i == 0 else "            "
+                print(f"{YELLOW}{rotulo} {', '.join(siglas[i:i + 8])}{RESET}")
+        else:
+            print(f"  {GREEN}📬 Todas as {len(esperadas)} filiais do mês já devolveram o FKM{RESET}")
     if filiais_com_manut_fora:
-        print(f"  {YELLOW}🔧 Com fundo fixo: {len(filiais_com_manut_fora)} ({BOLD}R$ {total_geral_fundo_fixo:,.2f}{RESET}{YELLOW}){RESET}")
+        print(f"  {YELLOW}🔧 Com fundo fixo: {len(filiais_com_manut_fora)} ({BOLD}{_brl(total_geral_fundo_fixo)}{RESET}{YELLOW}){RESET}")
     if compra_direta:
-        print(f"  {CYAN}⛽ Compra direta fora da TruckPag: {len(compra_direta)} filial(is) ({BOLD}R$ {total_combustivel_mes + total_arla_mes:,.2f}{RESET}{CYAN}){RESET}")
+        print(f"  {CYAN}⛽ Compra direta fora da TruckPag: {len(compra_direta)} filial(is) ({BOLD}{_brl(total_combustivel_mes + total_arla_mes)}{RESET}{CYAN}){RESET}")
     print(f"{'=' * 80}")
 
-def _exibir_excecoes_manutencao_pendentes(resultados):
+# Rótulo de cada tipo de divergência de combustível na tabela de correção.
+_ROTULO_CAMPO = {
+    "Litros": "Litragem",
+    "Valor Combustível": "Combustível",
+    "Arla": "Arla",
+}
+# Ordem de exibição dentro da placa: a mesma da linha do FKM, para o gestor
+# conferir de cima para baixo sem pular coluna.
+_ORDEM_CAMPO = {"Litragem": 0, "Combustível": 1, "Arla": 2, "Manutenção": 3}
+
+
+def _divergencias_por_placa(valores):
+    """Junta combustível, Arla e manutenção da MESMA placa num bloco só.
+
+    Antes cada divergência virava uma linha solta em duas listas diferentes
+    (a de erros e a de valores para correção), então uma placa com litragem,
+    combustível e manutenção erradas aparecia seis vezes espalhadas pelo
+    relatório. O gestor confere por linha da planilha, não por tipo de erro.
+    """
+    por_placa = {}
+    for c in valores["combustivel"]:
+        campo = _ROTULO_CAMPO.get(c["tipo"], c["tipo"])
+        por_placa.setdefault(c["placa"], []).append({
+            "campo": campo,
+            "fkm": c["valor_fkm"],
+            "oficial": c["valor_oficial"],
+            "litro": campo == "Litragem",
+            "detalhe": "",
+        })
+    for m in valores["manutencao"]:
+        por_placa.setdefault(m["placa"], []).append({
+            "campo": "Manutenção",
+            "fkm": m["valor_fkm"],
+            "oficial": m["valor_oficial"],
+            "litro": False,
+            "detalhe": m.get("detalhe_oficial", ""),
+        })
+    for itens in por_placa.values():
+        itens.sort(key=lambda i: _ORDEM_CAMPO.get(i["campo"], 9))
+    return dict(sorted(por_placa.items()))
+
+
+def resumir_pendencias(valores):
+    """Resume as correções de uma filial para terminal, API e painel web."""
+    valores = valores or {}
+    por_placa = (
+        _divergencias_por_placa(valores)
+        if valores.get("combustivel") is not None
+        else {}
+    )
+    faltantes = valores.get("placas_faltantes", [])
+    extras = valores.get("placas_extras", [])
+    outros = valores.get("outros", [])
+    itens_valor = [
+        item
+        for itens in por_placa.values()
+        for item in itens
+        if not item["litro"]
+    ]
+    falta = sum(
+        item["oficial"] - item["fkm"]
+        for item in itens_valor
+        if item["oficial"] > item["fkm"]
+    )
+    sobra = sum(
+        item["fkm"] - item["oficial"]
+        for item in itens_valor
+        if item["fkm"] > item["oficial"]
+    )
+    falta += sum(
+        placa["valor_comb"] + placa["arla"] + placa["manutencao"]
+        for placa in faltantes
+    )
+    return {
+        "divergencias_por_placa": por_placa,
+        "placas_faltantes": faltantes,
+        "placas_extras": extras,
+        "outros": outros,
+        "falta_declarar": float(falta),
+        "declarado_a_mais": float(sobra),
+    }
+
+
+def _exibir_filial_rejeitada(r, detalhado=False):
+    """Imprime o que a filial precisa corrigir, agrupado por placa.
+
+    Devolve (falta_declarar, declarado_a_mais) em reais, para o resumo final.
+    """
+    resumo_pendencias = resumir_pendencias(r["valores_corretos"])
+    por_placa = resumo_pendencias["divergencias_por_placa"]
+    faltantes = resumo_pendencias["placas_faltantes"]
+    extras = resumo_pendencias["placas_extras"]
+    outros = resumo_pendencias["outros"]
+    falta = resumo_pendencias["falta_declarar"]
+    sobra = resumo_pendencias["declarado_a_mais"]
+
+    print(f"\n{RED}{'─' * 80}{RESET}")
+    print(f"📄 {BOLD}{r['filial']}{RESET}  ·  {r['arquivo']}")
+
+    resumo = []
+    if por_placa:
+        resumo.append(f"{len(por_placa)} placa(s) com valor errado")
+    if faltantes:
+        resumo.append(f"{len(faltantes)} a incluir")
+    if extras:
+        resumo.append(f"{len(extras)} a remover")
+    if outros:
+        resumo.append(f"{len(outros)} outra(s) pendência(s)")
+    if resumo:
+        print(f"   {' · '.join(resumo)}")
+    if falta or sobra:
+        conta = []
+        if falta:
+            conta.append(f"falta declarar {BOLD}{_brl(falta)}{RESET}")
+        if sobra:
+            conta.append(f"declarado a mais {BOLD}{_brl(sobra)}{RESET}")
+        print(f"   💰 {' · '.join(conta)}")
+    print(f"{RED}{'─' * 80}{RESET}")
+
+    # Erro que impediu a leitura do arquivo (filial não identificada, aba
+    # ilegível): não há o que tabular, mostra a mensagem crua.
+    if not (por_placa or faltantes or extras or outros):
+        for err in r["erros"]:
+            print(f"  {RED}❌{RESET} {err}")
+        return falta, sobra
+
+    if por_placa:
+        print(f"\n  {BOLD}📝 CORRIGIR NA PLANILHA{RESET}  "
+              f"{CYAN}(coluna Ajuste: + aumentar · − reduzir){RESET}")
+        print(f"    {'Campo':<13}{'No FKM':>16}{'Correto':>16}{'Ajuste':>16}")
+        for placa, itens in por_placa.items():
+            print(f"\n    {BOLD}{placa}{RESET}")
+            for i in itens:
+                fmt = _litros if i["litro"] else _brl
+                dif = i["oficial"] - i["fkm"]
+                ajuste = ("+" if dif > 0 else "−") + fmt(abs(dif))
+                print(f"    {i['campo']:<13}{fmt(i['fkm']):>16}"
+                      f"{fmt(i['oficial']):>16}{ajuste:>16}")
+                if i["detalhe"]:
+                    print(f"      {CYAN}↳ nota oficial: {i['detalhe']}{RESET}")
+
+    if faltantes:
+        print(f"\n  {BOLD}➕ INCLUIR NO FKM — estão na frota e ficaram de fora ({len(faltantes)}){RESET}")
+        for p in faltantes:
+            print(f"    {BOLD}{p['placa']}{RESET}  {p['modelo']}")
+            partes = []
+            if p['litros'] > 0 or p['valor_comb'] > 0:
+                partes.append(f"Combustível {_litros(p['litros'])} = {_brl(p['valor_comb'])}")
+            if p['arla'] > 0:
+                partes.append(f"Arla {_brl(p['arla'])}")
+            if p['manutencao'] > 0:
+                partes.append(f"Manutenção {_brl(p['manutencao'])}")
+            if partes:
+                print(f"      declarar: {' · '.join(partes)}")
+            else:
+                print(f"      {CYAN}sem custo no mês — incluir a linha mesmo zerada{RESET}")
+
+    if extras:
+        print(f"\n  {BOLD}➖ TIRAR DO FKM — não são desta filial no fechamento ({len(extras)}){RESET}")
+        for p in extras:
+            if p['sugestao']:
+                print(f"    {BOLD}{p['placa']}{RESET}  → trocar por {p['sugestao']} (provável erro de digitação)")
+            else:
+                print(f"    {BOLD}{p['placa']}{RESET}  → remover")
+            if p.get("localizacao"):
+                print(f"      {CYAN}↳ {p['localizacao']}{RESET}")
+            elif not p['sugestao']:
+                print(f"      {CYAN}↳ não achada na frota nem nos custos do mês — "
+                      f"erro de digitação, veículo de terceiro ou frota desatualizada{RESET}")
+
+    if outros:
+        print(f"\n  {BOLD}⚠️  CONFERIR À PARTE ({len(outros)}){RESET}")
+        for msg in outros:
+            print(f"    • {msg}")
+
+    if detalhado:
+        print(f"\n  {CYAN}🔍 mensagens brutas da auditoria ({len(r['erros'])}):{RESET}")
+        for err in r["erros"]:
+            print(f"    · {err}")
+
+    return falta, sobra
+
+
+def _exibir_placas_excluidas_em_conflito(filial=None):
+    """Alerta sobre placas da lista manual PLACAS_EXCLUIDAS que o cadastro
+    mostra ativas.
+
+    PLACAS_EXCLUIDAS (src/filial_mapping.py) é uma lista fixa, sem data nem
+    motivo, e ela ganha do cadastro: a placa some da frota que a filial recebe
+    (executar_frota.py) e do relatório de KPIs (frota_mapping.py), em silêncio.
+    Se o veículo voltou a rodar, ninguém percebe — e qualquer custo dele fica
+    órfão, porque não existe linha no FKM de nenhuma filial para declará-lo.
+    Esta seção torna esse conflito visível a cada fechamento.
+    """
+    mapa = _mapa_localizacao_placas()
+    conflitos = []
+    for placa in sorted(PLACAS_EXCLUIDAS):
+        info = mapa.get(placa)
+        if not info:
+            continue  # sumiu da frota: exclusão coerente
+        situacao = (info.get("situacao") or "").strip().upper()
+        if situacao and situacao not in SITUACOES_INATIVAS:
+            conflitos.append((placa, info))
+
+    if filial:
+        conflitos = [(p, i) for p, i in conflitos if _casa_filtro(i.get("filial"), filial)]
+
+    if not conflitos:
+        return
+
+    # Custo do mês dessas placas: é o que fica sem dono se a exclusão continuar.
+    placas_conflito = {p for p, _ in conflitos}
+    custos = {p: {"comb": 0.0, "manut": 0.0} for p in placas_conflito}
+    try:
+        df_comb = pd.read_excel(config.ARQUIVO_ENTRADA_COMBUSTIVEL)
+        df_comb["_P"] = _normalizar_placas(df_comb["Placa"])
+        for placa, grupo in df_comb[df_comb["_P"].isin(placas_conflito)].groupby("_P"):
+            custos[placa]["comb"] = float(grupo["Valor total"].sum())
+    except Exception as e:
+        print(f"⚠️  Não foi possível conferir o combustível das placas excluídas: {e}")
+
+    df_manut = _manutencao_oficial()
+    for placa, grupo in df_manut[df_manut["Placa_Clean"].isin(placas_conflito)].groupby("Placa_Clean"):
+        custos[placa]["manut"] = float(grupo["ValorTotal"].sum())
+
+    print(f"\n{YELLOW}{'=' * 80}{RESET}")
+    print(f"{YELLOW}{BOLD}🚫 PLACAS_EXCLUIDAS x CADASTRO — {len(conflitos)} placa(s) em conflito{RESET}")
+    print(f"{YELLOW}{'=' * 80}{RESET}")
+    print(f"{YELLOW}Estão na lista fixa de excluídas (src/filial_mapping.py), mas o cadastro do")
+    print(f"Bluefleet mostra veículo ativo. Enquanto estiverem na lista, somem da frota")
+    print(f"que a filial recebe e do relatório de KPIs — e o custo delas fica sem dono.{RESET}\n")
+
+    total_orfao = 0.0
+    for placa, info in conflitos:
+        custo = custos[placa]["comb"] + custos[placa]["manut"]
+        total_orfao += custo
+        print(f"  {BOLD}{placa}{RESET}  {info.get('situacao', '')} · {info.get('filial', '')}")
+        print(f"     {info.get('modelo', '')}")
+        if custo > 0:
+            print(f"     {RED}custo no mês sem dono: {_brl(custo)}{RESET} "
+                  f"(combustível {_brl(custos[placa]['comb'])} · manutenção {_brl(custos[placa]['manut'])})")
+        else:
+            print(f"     {CYAN}sem custo neste mês — o risco é o próximo mês em que rodar{RESET}")
+
+    print(f"\n{YELLOW}👉 Decidir por placa: se voltou a rodar, tirar de PLACAS_EXCLUIDAS para ela")
+    print(f"   entrar no FKM da filial; se saiu de vez, corrigir a situação no Bluefleet.{RESET}")
+    if total_orfao > 0:
+        print(f"{RED}{BOLD}💰 TOTAL SEM DONO NESTE MÊS: {_brl(total_orfao)}{RESET}")
+    print(f"{YELLOW}{'=' * 80}{RESET}")
+
+
+def _exibir_excecoes_manutencao_pendentes(resultados, filial=None):
     """
     Verifica todas as placas em EXCECOES_MANUTENCAO e exibe um alerta claro
     para cada placa cujo custo oficial (NF) não foi declarado ou foi declarado incorretamente
     no FKM da filial destino. Só exibe se houver divergência real.
+
+    Com `filial` preenchido (--filial), mostra apenas as exceções cuja filial
+    DESTINO casa com o filtro — é ela que precisa declarar o custo.
     """
     ORANGE = "\033[38;5;208m"
 
     def _sigla(nome):
-        return nome.split("- ")[-1].strip().upper().replace("(", "").replace(")", "").replace(" ", "")
+        return _chave_texto(nome.split("- ")[-1])
 
-    df_manut_raw = pd.read_excel(config.ARQUIVO_ENTRADA_MANUTENCAO)
-    df_manut_raw["Placa_Clean"] = df_manut_raw["Placa"].astype(str).str.replace("-", "", regex=False).str.strip().str.upper()
+    df_manut_raw = _manutencao_oficial()
 
     # Mapear folder_name → resultado do auditar_arquivo (contém erros já processados)
     fkms_recebidos = {}
@@ -972,6 +1653,9 @@ def _exibir_excecoes_manutencao_pendentes(resultados):
     alertas_pendentes = []
 
     for placa_exc, filial_exc in EXCECOES_MANUTENCAO.items():
+        if not _casa_filtro(filial_exc, filial):
+            continue
+
         df_exc = df_manut_raw[df_manut_raw["Placa_Clean"] == placa_exc]
         valor_nf = df_exc["ValorTotal"].sum()
         if valor_nf <= 0:
@@ -1031,7 +1715,7 @@ def _exibir_excecoes_manutencao_pendentes(resultados):
         if alerta["status"] == "sem_fkm":
             status_str = f"{RED}❌ FKM ainda NÃO recebido — não é possível confirmar declaração{RESET}"
         else:
-            status_str = f"{RED}❌ FKM recebido mas placa NÃO declarada (valor: R$ 0,00){RESET}"
+            status_str = f"{RED}❌ FKM recebido, mas a placa não foi declarada{RESET}"
 
         itens = alerta["descricao_itens"]
         itens_str = " | ".join(itens[:5]) + (f" (+{len(itens)-5} itens)" if len(itens) > 5 else "")
@@ -1039,17 +1723,34 @@ def _exibir_excecoes_manutencao_pendentes(resultados):
         print(f"{ORANGE}{'─' * 80}{RESET}")
         print(f"  🚗 Placa:          {BOLD}{alerta['placa']}{RESET}")
         print(f"  📍 Filial destino: {BOLD}{alerta['filial']}{RESET}")
-        print(f"  💰 Valor NF:       {BOLD}R$ {alerta['valor_nf']:,.2f}{RESET}")
+        print(f"  💰 Valor NF:       {BOLD}{_brl(alerta['valor_nf'])}{RESET}")
         print(f"  📄 Status FKM:     {status_str}")
         if itens_str:
             print(f"  🔧 Itens OS:       {itens_str}")
-        print(f"  👉 Ação:           Informar gestor para declarar R$ {alerta['valor_nf']:,.2f} no FKM da placa {alerta['placa']}")
+        print(f"  👉 Ação:           Informar o gestor para declarar {_brl(alerta['valor_nf'])} no FKM desta placa")
 
     print(f"{ORANGE}{'─' * 80}{RESET}")
-    print(f"{ORANGE}{BOLD}💰 TOTAL PENDENTE DE DECLARAÇÃO: R$ {total_pendente:,.2f}{RESET}")
+    print(f"{ORANGE}{BOLD}💰 TOTAL PENDENTE DE DECLARAÇÃO: {_brl(total_pendente)}{RESET}")
     print(f"{ORANGE}{'=' * 80}{RESET}")
 
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(
+        description="Audita os FKMs devolvidos pelas filiais em dados/retornados/."
+    )
+    parser.add_argument(
+        "--filial",
+        metavar="SIGLA",
+        help="Audita só uma filial. Aceita a sigla (BLN), o nome da pasta "
+             "(\"GRITSCH - BLN\") ou o nome no FKM (\"Gritsch Blumenau\"). "
+             "Sem esta opção, audita todos os FKMs da pasta.",
+    )
+    parser.add_argument(
+        "--detalhado",
+        action="store_true",
+        help="Mostra também as mensagens brutas da auditoria em cada filial "
+             "rejeitada (útil para investigar um caso específico).",
+    )
+    args = parser.parse_args()
+    main(filial=args.filial, detalhado=args.detalhado)

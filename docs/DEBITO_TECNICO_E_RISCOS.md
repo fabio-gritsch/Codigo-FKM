@@ -37,9 +37,9 @@ Reimplementava manualmente a lógica antiga de alocação (moda de `FILIAL` + co
 
 O comentário em `src/filial_mapping.py` (linhas ~16-17 e ~59) é explícito: *"ATENÇÃO: ZERAR ESTE DICIONÁRIO A CADA NOVO FECHAMENTO MENSAL PARA EVITAR QUE REGRAS ANTIGAS AFETEM OS DADOS DO MÊS ATUAL!"*. Na revisão de 2026-08-27, o dicionário tinha entradas de Julho **e** Agosto/2026 misturadas — ou seja, essa limpeza não vem acontecendo. Ver checklist no [RUNBOOK_OPERACIONAL.md](RUNBOOK_OPERACIONAL.md#1-antes-de-rodar-checklist-de-início-de-mês).
 
-### 6. `dados/emails_filiais.csv` não tem nenhum efeito no envio real de e-mail
+### 6. ✅ RESOLVIDO — `dados/emails_filiais.csv` não tinha efeito no envio real de e-mail
 
-Confirmado por busca em todo o repositório: nenhum arquivo `.py` lê `emails_filiais.csv`. `src/enviar_emails.py` consulta diretamente `torre.email_gritsch_filiais` no PostgreSQL. Isso já foi corrigido no [README.md](../README.md) e no [RUNBOOK_OPERACIONAL.md](RUNBOOK_OPERACIONAL.md), mas fica registrado aqui como risco: enquanto o CSV continuar existindo e sendo editado manualmente (como aconteceu nesta mesma revisão — havia um commit pendente atualizando contatos nele), alguém pode continuar assumindo por engano que é a fonte de verdade.
+`src/enviar_emails.py` passou a ler `dados/emails_filiais.csv` diretamente; README, guia, arquitetura, dicionário e runbook foram alinhados com o comportamento atual.
 
 ### 19. ✅ RESOLVIDO — Compra direta fora da TruckPag podia fechar sem cobrar da filial
 
@@ -69,9 +69,9 @@ Estava definida em `src/filial_mapping.py`, não era referenciada em nenhum outr
 
 `tests/` hoje só cobre `src/loaders/excel_loader.py` (`tests/test_loaders.py`) — `tests/test_transformers.py` foi removido em 2026-08-27 junto com o código que testava (item 7), que não era usado em produção mesmo. **Sem nenhum teste**: `src/filial_mapping.py` (o módulo com mais regras e exceções do sistema todo), `src/frota_mapping.py`, `src/torre_dados.py` (toda a matemática de KPI — dias úteis, custo/km, detecção de sinistro), `src/gerar_relatorio_kpis.py`, os dois geradores de PDF, e todos os arquivos de `tools/`.
 
-### 10. `DW_SCHEMA` no `.env` é uma variável vestigial
+### 10. ✅ RESOLVIDO — `DW_SCHEMA` no `.env` era uma variável vestigial
 
-O README documenta `DW_SCHEMA=torre` no exemplo de `.env`, mas nenhum código lê essa variável — o schema `"torre"` está hardcoded direto nas strings SQL. Mudar o schema no futuro exigiria find-and-replace em vários arquivos, não uma simples troca de variável.
+Na migração para o banco `bi`, `qualificar_objeto_dw()` passou a ler e validar `DW_SCHEMA`. As consultas usam `torre_controle` por configuração e os nomes migrados com prefixo de origem (`torre__*`).
 
 ### 11. Lista de feriados nacionais hardcoded só para 2026
 
@@ -121,3 +121,71 @@ Mantido no repositório com aviso de status no topo. Se alguém quiser fechar os
 ### 18. Status do `docs/n8n-migracao-plano.md`
 
 Plano de migrar a criação/população das tabelas do DW de Python para n8n. Não foi possível confirmar, só pela leitura do código, se essa migração está em andamento, pausada ou abandonada — **confirme com o time de dados/BI atual** antes de assumir que ele reflete o estado real do banco. A credencial de banco que estava em texto puro nesse arquivo já foi removida (ver histórico do git, commit de segurança de 2026-08-27) — **a senha exposta deve ser trocada no PostgreSQL se ainda não foi**.
+
+### 20. ✅ RESOLVIDO — Saída da auditoria repetia cada divergência duas vezes
+
+Reportado em 2026-09-04 por quem usa o relatório para cobrar as filiais: `tools/validar_retorno_fkms.py` imprimia, para cada filial rejeitada, a lista crua de `❌ ERROS` **e depois** o bloco `📋 VALORES PARA CORREÇÃO` com exatamente os mesmos fatos em outra redação — uma placa com litragem, combustível e manutenção divergentes aparecia seis vezes. Além disso: número em formato americano (`R$ 1,393.31`), litragem impressa com prefixo `R$` na tabela de correção, e um `$` solto no título `❌ ERROS (8):$`.
+
+Corrigido reescrevendo só a camada de exibição (nenhuma regra de auditoria mudou):
+- Divergências agrupadas **por placa** (`_divergencias_por_placa`), numa tabela `No FKM | Correto | Ajuste` — a mesma ordem da linha do FKM.
+- Formatação brasileira centralizada em `_num`/`_brl`/`_litros`, aplicada também às tabelas de fundo fixo, compra direta e exceções.
+- O detalhamento oficial por natureza da manutenção, que só existia dentro da string de erro, virou campo (`detalhe_oficial`) do dado estruturado.
+- Erros que não são valor a corrigir (odômetro trocado, soma de Km da planilha, custo de exceção) foram para `valores_corretos["outros"]` e saem num bloco próprio, "CONFERIR À PARTE".
+- Cabeçalho por filial e resumo final passaram a somar quanto ainda falta declarar em R$.
+- A lista crua de erros continua acessível via `--detalhado`, e continua sendo o que define APROVADO/REJEITADO.
+
+### 21. ✅ RESOLVIDO — Auditoria detalhava a manutenção pela natureza errada
+
+Apontado pelo usuário em 2026-09-10. Em `tools/validar_retorno_fkms.py`, a linha `↳ nota oficial:` (o detalhamento que diz ao gestor **em qual das três colunas do FKM** — Lataria / Manutenção em Geral / Rodas e Pneus — o valor deve entrar) escolhia a coluna de natureza assim:
+
+```python
+for c in df_manut.columns:
+    if "natureza" in c.lower():
+        col_nat_oficial = c
+        break            # pega a PRIMEIRA que casar
+```
+
+No arquivo oficial de manutenção, `NaturezaFinanceira` vem na posição 35 e `Natureza_Correta` na 47 — então o `break` sempre pegava a **NaturezaFinanceira**, a categoria crua do financeiro, e não a `Natureza_Correta`, que é a classificação já reconciliada pelo mapeamento do fechamento (`sql/Criacao - Relatorio Fechamento.sql`). Todo o resto do sistema usa a `Natureza_Correta`: `executar_manutencao.py` (que monta o "Resumo por Natureza" enviado à filial), `gerar_relatorio_kpis.py`, `gerar_fkm_digital.py`, `gerar_fkm_matriz.py` e `torre_dados.py`. Só a auditoria destoava — ou seja, ela contradizia a própria planilha que a filial tinha em mãos.
+
+**Impacto medido em Agosto/2026:** das 315 placas com manutenção no mês, **48 (15%) tinham detalhamento divergente** entre as duas colunas. Exemplos: `SDU9F93` saía como `LATARIA E PINTURA: R$ 60,00` quando o correto é `MANUTENÇÃO DE VEÍCULOS: R$ 60,00`; `SDR4E38` saía dividida em `LATARIA R$ 60,00 + MANUTENÇÃO R$ 1.655,00` quando o correto é `MANUTENÇÃO R$ 1.715,00`. A `NaturezaFinanceira` ainda tem uma quarta categoria, `ACESSÓRIOS DE VEÍCULOS`, que **não existe como coluna no FKM** — o gestor era mandado preencher um campo inexistente.
+
+O **valor total cobrado nunca esteve errado** (`Manut_Source_Total` soma `ValorTotal` por placa, sem passar por natureza) — o que estava errado era a instrução de onde lançar.
+
+Corrigido com uma ordem explícita de preferência (`_COLUNAS_NATUREZA = ("Natureza_Correta", "Natureza", "NaturezaFinanceira")`, as duas últimas só como fallback para arquivos antigos) e um `_rotulo_natureza()` que tira o código contábil do rótulo (`03.03 - MANUTENÇÃO DE VEÍCULOS` → `MANUTENÇÃO DE VEÍCULOS`), como já fazia `torre_dados._limpar_natureza`.
+
+### 22. ✅ RESOLVIDO — `PLACAS_EXCLUIDAS` ganhava do cadastro e estava desatualizada
+
+Apontado pelo usuário em 2026-09-10, ao ver a auditoria dizer que uma placa "consta como excluída da frota (venda/sinistro)" e, na mesma linha, "LOCADO".
+
+`PLACAS_EXCLUIDAS` (em `src/filial_mapping.py`) é uma lista fixa de 10 placas, sem data e sem motivo por item. Ela é aplicada em três lugares e **sempre ganha da situação real do cadastro**:
+
+| Onde | Efeito |
+|---|---|
+| `src/executar_frota.py:110` | A placa some da frota que a filial recebe — o gestor nunca vê o veículo para declarar |
+| `src/frota_mapping.py:72` | Some do relatório de KPIs (frota subdimensionada) |
+| `tools/validar_retorno_fkms.py` | Se o gestor digitar a placa mesmo assim, a auditoria manda remover |
+
+**Estado conferido no Bluefleet em 2026-09-10:** das 10 placas da lista, **7 estão `LOCADO`** — todas Saveiro Robust de `GRITSCH - CGR` (`SDU9F84`, `SDU9F94`, `SDU9G06`, `SEP6E12`, `SEP6E23`, `SEP6E24`, `SEP6E35`). Só 3 são de fato inativas: `SEC7A68` (DISPONÍVEL PARA VENDA), `ASU8677` e `SDU9F70` (VENDIDO). Uma delas, a `SDU-9F94`, aparece no Bluefleet como LOCADO há 28 dias, localização "Em utilização".
+
+O risco não é o valor de hoje — as 7 não tiveram custo em Agosto/2026 (0 abastecimentos, R$ 0 de manutenção). É **custo órfão** no mês em que qualquer uma voltar a rodar: como não existe linha dessa placa em nenhum FKM, o gasto não é cobrado de filial nenhuma e não aparece como divergência.
+
+**O que foi feito (2026-09-10):** o conflito deixou de ser silencioso.
+- `validar_retorno_fkms.py` ganhou a seção "🚫 PLACAS_EXCLUIDAS x CADASTRO", que a cada fechamento lista as placas da lista que o cadastro mostra ativas, com o custo do mês de cada uma e o total sem dono.
+- A mensagem por placa deixou de afirmar "venda/sinistro" quando o cadastro discorda: agora sai "⚠ está em PLACAS_EXCLUIDAS, mas o cadastro diz LOCADO — lista desatualizada".
+- A comparação usa `SITUACOES_INATIVAS` (VENDIDO, DISPONÍVEL PARA VENDA, EM DESMOBILIZAÇÃO, SINISTRO); qualquer outra situação conta como veículo ativo.
+
+**Decisão tomada em 10/09/2026 (usuário):** a lista foi **zerada**. Razão: o FKM cobra a filial pelo que o veículo gastou, então nenhum veículo do cadastro deve sumir da planilha por lista manual — quem decide se está ativo é a `SituacaoVeiculo` do Bluefleet. Recorte de frota para leitura executiva é assunto do relatório da diretoria, não do fechamento por filial. `src/executar_frota.py` foi rodado em seguida; a frota das filiais foi de 582 para 588 placas, com 5 Saveiro voltando para `GRITSCH - CGR` e a `SEC7A68` (DISPONÍVEL PARA VENDA) para `GRITSCH - GOI`. A seção de alerta continua no código: se alguém repovoar a lista com uma placa ativa, o conflito volta a aparecer sozinho.
+
+**Débito de fundo:** este é o quarto mecanismo manual que sobrepõe o cadastro (junto de `EXCECOES_FORCADAS`, `EXCECOES_MANUTENCAO` e `UNIDADES_NAO_OPERACIONAIS`) — ver o item 2 desta lista. Nenhum deles tem data, autor ou motivo por entrada, então não há como saber quando uma linha virou lixo. Um campo de data/motivo por entrada resolveria a classe inteira do problema.
+
+### 23. ✅ RESOLVIDO — Compra direta inteira caiu em "CIDADE NÃO CADASTRADA" (R$ 65 mil sem filial)
+
+Descoberto em 10/09/2026 ao regerar o fechamento de Agosto/2026: `src.injetar_compra_direta` terminou com **"0 filiais atualizadas | CIDADE NÃO CADASTRADA R$ 65.065,75 (17 lançamentos)"**, e a aba "Compra Direta (Fora TruckPag)" sumiu de todos os arquivos — ou seja, a seção de compra direta desapareceu da auditoria e nenhuma filial seria cobrada por esse valor.
+
+**Causa:** mudança de dado na origem, não no código. A query de `torre_dados._extrair_combustivel_fora` resolvia a filial com `COALESCE(NULLIF(Unidade, ''), CentroCusto)` — Unidade primeiro. Nos lançamentos da Gritsch, o campo `Unidade` passou a vir preenchido com a razão social (`TRANSPORTES GRITSCH LTDA`), que não contém cidade nenhuma e portanto engole o `CentroCusto`, que é onde a cidade vive (`Administrativo - Rio Verde`, `Febraban - Uruaçu`, `ADMINISTRATIVO - SINOP`). Como `centro_custo_para_filial()` cruza pela cidade, tudo virou "sem equivalência". Antes o campo vinha vazio e o `COALESCE` caía no `CentroCusto` — por isso funcionava até então, sem nenhuma alteração no repositório.
+
+**Correção:** inverter a preferência para `COALESCE(NULLIF(CentroCusto, ''), Unidade)`. O `WHERE` continua excluindo REFERÊNCIA/LOCAÇÃO olhando a `Unidade` primeiro, então essas linhas seguem fora. Resultado conferido contra a saída conhecida-boa: as mesmas 7 filiais e os mesmos valores de antes (CWB BASE R$ 6.890,00 · GOI R$ 25.571,12 · ITR R$ 16.025,60 · POA R$ 40,88 · RVD R$ 16.342,67 · SAO PERUS R$ 166,31 · SNO R$ 29,17 = R$ 65.065,75).
+
+**Risco que isto expõe (continua aberto):** `injetar_compra_direta` avisa em texto quando não consegue mapear, mas **não falha** — o fechamento segue, os arquivos vão para as filiais sem a aba, e a auditoria simplesmente não mostra a seção. Nada distingue "não houve compra direta este mês" de "a compra direta inteira não foi mapeada". Valeria fazer o script sair com código de erro (ou o `fechar_mes.py` parar) quando o valor não mapeado passar de um limite.
+
+**Lição de operação:** rodar `src.executar_resumos` **apaga** as abas "Compra Direta (Fora TruckPag)" e "Resumo Geral" dos arquivos de combustível, porque regrava o arquivo do zero. Depois de qualquer regeração de resumos é obrigatório rodar `python -m src.injetar_compra_direta` de novo — no `fechar_mes.py` isso é a etapa 5, mas quem roda etapas soltas precisa lembrar.

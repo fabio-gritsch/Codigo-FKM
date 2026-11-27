@@ -13,7 +13,11 @@ import pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src import config
-from src.filial_mapping import EXCECOES_FORCADAS
+from src.filial_mapping import (
+    EXCECOES_COMBUSTIVEL_ATIVAS as EXCECOES_COMBUSTIVEL,
+    EXCECOES_FORCADAS_ATIVAS as EXCECOES_FORCADAS,
+    EXCECOES_MANUTENCAO_ATIVAS as EXCECOES_MANUTENCAO,
+)
 
 
 def consultar_custos(placas):
@@ -71,8 +75,13 @@ def consultar_custos(placas):
                 for g, c in garagens.items():
                     print(f"       - {g}: {c} registros")
 
-            # Exceção forçada?
-            if placa in EXCECOES_FORCADAS:
+            # A regra específica de combustível tem prioridade sobre a geral.
+            if placa in EXCECOES_COMBUSTIVEL:
+                print(
+                    "    ⚠️  EXCEÇÃO DE COMBUSTÍVEL: custos vão para → "
+                    f"{EXCECOES_COMBUSTIVEL[placa]}"
+                )
+            elif placa in EXCECOES_FORCADAS:
                 print(f"    ⚠️  EXCEÇÃO FORÇADA: custos vão para → {EXCECOES_FORCADAS[placa]}")
 
             # Valores
@@ -145,8 +154,13 @@ def consultar_custos(placas):
                 for f, c in filiais.items():
                     print(f"       - {f}: {c} registros")
 
-            # Exceção forçada?
-            if placa in EXCECOES_FORCADAS:
+            # A regra específica de manutenção tem prioridade sobre a geral.
+            if placa in EXCECOES_MANUTENCAO:
+                print(
+                    "    ⚠️  EXCEÇÃO DE MANUTENÇÃO: custos vão para → "
+                    f"{EXCECOES_MANUTENCAO[placa]}"
+                )
+            elif placa in EXCECOES_FORCADAS:
                 print(f"    ⚠️  EXCEÇÃO FORÇADA: custos vão para → {EXCECOES_FORCADAS[placa]}")
 
             # Valores
@@ -203,9 +217,19 @@ def consultar_custos(placas):
                 except:
                     pass
 
-        # Filial
+        # Filial. Se combustível e manutenção tiverem destinos diferentes,
+        # exibir ambos em vez de ocultar uma das regras no resumo.
         filial = "N/A"
-        if placa in EXCECOES_FORCADAS:
+        destino_comb = EXCECOES_COMBUSTIVEL.get(placa)
+        destino_manut = EXCECOES_MANUTENCAO.get(placa)
+        if destino_comb or destino_manut:
+            destinos = []
+            if destino_comb:
+                destinos.append(f"Comb.: {destino_comb}")
+            if destino_manut:
+                destinos.append(f"Manut.: {destino_manut}")
+            filial = f"⚠️ {' | '.join(destinos)}"
+        elif placa in EXCECOES_FORCADAS:
             filial = f"⚠️ {EXCECOES_FORCADAS[placa]} (FORÇADA)"
         elif placa in df_manut_resultados and len(df_manut_resultados[placa]) > 0 and "FILIAL" in df_manut_resultados[placa].columns:
             filial = df_manut_resultados[placa]["FILIAL"].mode().iloc[0] if len(df_manut_resultados[placa]["FILIAL"].mode()) > 0 else "N/A"

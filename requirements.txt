@@ -15,11 +15,24 @@ python-dotenv>=1.0.0
 pytest>=7.0.0
 pytest-cov>=4.0.0
 
+# Geração dos PDFs executivos da Torre (src/gerar_pdf_mensal.py e
+# src/gerar_pdf_torre.py). Ficaram anos sem ser declaradas aqui: quem montava o
+# ambiente do zero só descobria na hora de gerar o relatório, com
+# "ModuleNotFoundError: No module named 'reportlab'" (aconteceu em 10/09/2026).
+reportlab>=4.0.0
+matplotlib>=3.8.0
+
 # Conexão com PostgreSQL (TruckPag + DW Torre)
 psycopg2-binary>=2.9.0
 
 # Leitura de arquivos Excel binários (.xlsb)
 pyxlsb>=1.0.10
+
+# Leitura dos FKMs retornados pelas filiais (formato .xls antigo)
+xlrd>=2.0.1
+
+# Conexão com SQL Server (Bluefleet) — requer o driver ODBC instalado no SO
+pyodbc>=5.0.0
 
 # NOTA: O pyodbc requer o driver ODBC do SQL Server instalado no sistema.
 # Para instalar no Ubuntu/WSL, execute:

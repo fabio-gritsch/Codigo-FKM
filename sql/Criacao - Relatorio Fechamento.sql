@@ -188,7 +188,7 @@ WITH BASE AS (
         dbo.ItensOrdemServico AS OS
         INNER JOIN dbo.NotasFiscais AS NF ON NF.IdNF = OS.IdNF
         INNER JOIN dbo.GruposDespesa AS GP ON GP.IdGrupoDespesas = OS.IdGrupoDespesa
-        INNER JOIN dbo.Veiculos AS VC ON VC.Placa = OS.Placa
+        INNER JOIN dbo.Veiculos AS VC ON VC.IdVeiculo = OS.IdVeiculo
         INNER JOIN dbo.NaturezasFinanceiras AS LC ON GP.IdNaturezaFinanceira = LC.IdNaturezaFinanceira
         LEFT JOIN dbo.OcorrenciasManutencao AS OC ON OC.IdOcorrencia = OS.IdOcorrencia
         LEFT JOIN dbo.ContratosComerciais AS CO ON CO.IdContratoComercial = OC.IdContratoComercial
@@ -238,18 +238,19 @@ DADOS_CALCULADOS AS (
     SELECT
         b.*,
         CASE
-            -- Forcar filial por placa
-            WHEN b.Placa IN (
+            -- Exceções manuais preservadas, porém temporariamente desativadas
+            -- (1 = 0) para comparar a linha do tempo automática por IdVeiculo.
+            WHEN 1 = 0 AND b.Placa IN (
                 'UBN-9E24','UBN-9E26','UBK-4B56','UBR-9B03','TAV-9E95',
                 'UBN-9E25','UBR-9B07','SFD-4I64','SFG-4I64','UBR-9B05'
             ) THEN 'GRITSCH - PET'
 
-            WHEN b.Placa IN (
+            WHEN 1 = 0 AND b.Placa IN (
                 'SDU-F954','SEP-3C43','SEY-8A97','SFI-4A19','SFK-OF56',
                 'UBD-6131','UBF-1G63','UBF-1G85','UBF-1G87','TAS-4H02'
             ) THEN 'GRITSCH - CXJ'
 
-            WHEN b.Placa IN (
+            WHEN 1 = 0 AND b.Placa IN (
                 'RHS-8D34','SDR-4D98','SDR-8E04','SDR-8E58','SDX-2J14',
                 'SEN-1C55','SEN-1C56','SFL-1E46'
             ) THEN 'GRITSCH - PMW'

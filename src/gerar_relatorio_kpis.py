@@ -13,8 +13,10 @@ from openpyxl.utils import get_column_letter
 
 from src import config
 from src.filial_mapping import (
+    EXCECOES_COMBUSTIVEL_ATIVAS,
+    aplicar_excecoes_manutencao,
     aplicar_filial_manutencao,
-    criar_mapa_filiais,
+    criar_contexto_filiais_banco,
     normalizar_filial,
 )
 from src.frota_mapping import carregar_frota, enriquecer_com_frota
@@ -145,14 +147,35 @@ def gerar_relatorio_kpis():
     df_comb["Garagem"] = df_comb["Garagem"].apply(normalizar_filial)
     df_manut["FILIAL"] = df_manut["FILIAL"].apply(normalizar_filial)
 
-    # Aplicar exceções exclusivas de manutenção
-    from src.filial_mapping import EXCECOES_MANUTENCAO
-    for placa_ex, filial_ex in EXCECOES_MANUTENCAO.items():
-        mask_m = df_manut["Placa_Clean"] == placa_ex
-        if mask_m.sum() > 0:
-            df_manut.loc[mask_m, "FILIAL"] = filial_ex
+    # Uma única carga do histórico atende combustível e manutenção. A primeira
+    # fonte não traz IdVeiculo e usa placa somente para descobrir ID inequívoco;
+    # a segunda já traz IdVeiculo e nunca depende da placa para o relacionamento.
+    contexto_filiais = criar_contexto_filiais_banco()
+    df_comb = aplicar_filial_manutencao(
+        df_comb,
+        coluna_placa="Placa",
+        coluna_garagem="Garagem",
+        coluna_data="Data da transacao",
+        coluna_hora="Hora da transacao",
+        excecoes_placa_exclusivas=EXCECOES_COMBUSTIVEL_ATIVAS,
+        contexto_filiais=contexto_filiais,
+    )
+    df_manut = aplicar_filial_manutencao(
+        df_manut,
+        coluna_placa="Placa",
+        coluna_garagem="FilialOperacional",
+        coluna_data="DataCriacao",
+        coluna_id_veiculo="IdVeiculo",
+        contexto_filiais=contexto_filiais,
+    )
+    df_manut["FILIAL"] = df_manut["Filial_Final"]
+    df_manut = aplicar_excecoes_manutencao(
+        df_manut,
+        coluna_filial="FILIAL",
+        coluna_placa="Placa",
+    )
 
-    # FILTRAR: Remover filiais REFERÊNCIA da manutenção
+    # FILTRAR: Remover filiais REFERÊNCIA da manutenção depois da resolução.
     registros_antes = len(df_manut)
     df_manut = df_manut[
         ~df_manut["FILIAL"].str.contains("REFERÊNCIA|REFERENCIA", case=False, na=False)
@@ -162,16 +185,6 @@ def gerar_relatorio_kpis():
         print(
             f"   🚧 Removidos {registros_removidos} registros de filiais REFERÊNCIA da manutenção"
         )
-
-    # Aplicar mapeamento de filiais para combustível
-    historico_filiais = criar_mapa_filiais(config.ARQUIVO_ENTRADA_MANUTENCAO)
-    df_comb = aplicar_filial_manutencao(
-        df_comb,
-        historico_filiais,
-        coluna_placa="Placa",
-        coluna_garagem="Garagem",
-        coluna_data="Data da transacao",
-    )
 
     # Enriquecer com dados da frota
     print("\n🚗 Enriquecendo com dados da frota...")
@@ -691,7 +704,10 @@ def gerar_relatorio_kpis():
     custo_por_placa = custo_por_placa.drop(columns=["Filial_Manut"])
 
     # Enriquecer com frota
-    custo_por_placa = enriquecer_com_frota(custo_por_placa, df_frota)
+    # A coluna de placa aqui se chama "Placa" (renomeada de Placa_Clean acima),
+    # nao "Placa_Clean" — sem apontar o nome certo o merge nao acontece e a aba
+    # "Analise Frota" sai inteira como SEM GRUPO.
+    custo_por_placa = enriquecer_com_frota(custo_por_placa, df_frota, coluna_placa="Placa")
 
     # Calcular total e percentuais
     custo_por_placa["TOTAL (R$)"] = (

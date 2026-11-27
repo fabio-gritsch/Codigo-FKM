@@ -48,7 +48,7 @@ Veja a seção "Auditoria e Validação" do [README.md](../README.md#%EF%B8%8F-a
 python -m src.enviar_emails
 ```
 
-> ⚠️ **Os destinatários vêm da tabela `torre.email_gritsch_filiais` no PostgreSQL (DW), não de `dados/emails_filiais.csv`.** Se precisar adicionar, trocar ou desativar um destinatário, faça isso **direto no banco** (`UPDATE`/`INSERT ... WHERE ativo = TRUE`). Atualizar só o CSV não muda nada no envio real — mas vale manter o CSV em sincronia mesmo assim, como referência legível para humanos.
+> ⚠️ **Os destinatários vêm de `dados/emails_filiais.csv`.** Se precisar adicionar, trocar ou remover um destinatário, atualize esse arquivo antes do envio.
 
 ## 5. Gerar os PDFs executivos da Torre de Controle
 
@@ -70,7 +70,9 @@ A primeira execução do mês salva cache dos bancos em `dados/cache/`; execuç�
 python -m tools.arquivar_mes
 ```
 
-Move os arquivos de `dados/entrada/` e `dados/retornados/` para `dados/historico/{Mês Ano}/`.
+Move os arquivos de `dados/entrada/`, `dados/retornados/` e `Dados Tratados/{Mês Ano}/`
+para `dados/historico/{Mês Ano}/`. Cada filial fica em sua pasta com o FKM retornado,
+as planilhas de combustível, frota e manutenção. Os consolidados gerais ficam na raiz.
 
 ## Checklist de fim de mês
 
