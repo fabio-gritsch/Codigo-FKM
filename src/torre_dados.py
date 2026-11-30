@@ -76,13 +76,18 @@ NATUREZAS = {
 # qualquer prefixo — setor ou nome de cliente — cai na mesma filial e não é
 # preciso cadastrar cada combinação.
 #
-# Para incluir uma filial nova, basta acrescentar a cidade aqui.
+# Para incluir uma filial nova, basta acrescentar a cidade aqui. O código
+# precisa ser exatamente o da filial ("GRITSCH - <código>" em FILIAIS_VALIDAS):
+# é por ele que a compra direta acha a pasta da filial no fechamento e casa com
+# a TruckPag na Torre. Código fora dessa lista não tem pasta, e o valor fica
+# só num aviso "SEM PASTA" no log — foi o que aconteceu com Curitibanos
+# ("CBL") e Curitiba ECT até 11/2026 (teste em tests/test_torre_dados.py).
 # =======================================================================
 
 CIDADE_PARA_FILIAL = {
     # chaves mais específicas primeiro: a busca prioriza a mais longa
     "CURITIBA BASE": "CWB (BASE)",
-    "CURITIBA ECT": "CWB (ECT)",
+    "CURITIBA ECT": "CWB (BASE)",  # ECT foi consolidada na BASE (normalizar_filial)
     "CURITIBA DIR": "CWB (DIR)",
     "SAO PAULO BASE": "SÃO (BASE)",
     "SAO PAULO PERUS": "SÃO (BASE)",
@@ -99,7 +104,7 @@ CIDADE_PARA_FILIAL = {
     "CHAPECO": "CHA",
     "CRICIUMA": "CRI",
     "CUIABA": "CGB",
-    "CURITIBANOS": "CBL",
+    "CURITIBANOS": "CTB",
     "CURITIBA": "CWB (BASE)",
     "FLORIANOPOLIS": "FLN",
     "GOIANIA": "GOI",
@@ -117,8 +122,12 @@ CIDADE_PARA_FILIAL = {
     # Cidades sem filial própria, atendidas pela filial da região
     "URUACU": "GOI",           # Uruaçu (GO) opera pela base de Goiânia
     "VARZEA GRANDE": "CGB",    # região metropolitana de Cuiabá
-    "NOVA ALVORADA": "CBL",    # rota atendida por Curitibanos
     "SANTA MARIA": "RIA",      # Santa Maria (RS) — filial nova a partir de Agosto/2026
+    # Filiais que só existem por exceção manual (ver src/filiais_tratadas.py).
+    # Centro de custo de rota ("CURITIBANOS X NOVA ALVORADA") continua na
+    # origem — ver centro_custo_para_filial().
+    "NOVA ALVORADA": "NAL",
+    "SANTO ANGELO": "GEL",
 }
 
 # Centros de custo que não pertencem a uma filial operacional: rateios
