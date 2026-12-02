@@ -109,7 +109,7 @@ etapas automáticas de `fechar_mes.py`.
 
 | Caminho | Papel | Retorno/uso |
 |---|---|---|
-| `sql/Criacao - Relatorio Fechamento.sql` | Script de referência da view/procedure de manutenção. O join principal de veículo usa `IdVeiculo`; listas manuais de placa permanecem visíveis, mas condicionadas por `1 = 0`. | Objeto SQL quando executado manualmente no banco. |
+| `sql/Criacao - Relatorio Fechamento.sql` | Definição da view `torre_vw_FechamentoManutencao`, copiada da produção em 02/12/2026, com a correção que tira da MATRIZ o veículo movimentado para uma REFERÊNCIA. O join de veículo é pela placa. | `CREATE OR ALTER VIEW` executado manualmente no banco. |
 | `dados/emails_filiais.csv` | Destinatários, cópias e responsáveis por filial. | Entrada de `enviar_emails.py`. |
 | `dados/mapa_frota.csv` | Classificação/grupo de frota por placa. | Entrada de `frota_mapping.py`. |
 | `dados/mapa_modelo.csv` | Modelo completo para modelo simplificado/grupo. | Entrada e possível saída incremental de classificação. |

@@ -38,7 +38,7 @@ Gerados por `src/extrair_dados_bluefleet.py`, nomeados `Combustivel MMAA.xlsx` /
 |---|---|
 | `dbo.Veiculos` | Cadastro de frota |
 | `dbo.Movimentos` | Histórico de transferência de veículo entre filiais (filtrado por `Unidade_movimentada = 'OPERAÇÃO'`) — mecanismo prioritário de resolução de filial |
-| `torre_vw_FechamentoManutencao` | View com manutenção já fechada por natureza/filial. Definição "fonte" (pode estar desatualizada) em [`sql/Criacao - Relatorio Fechamento.sql`](../sql/Criacao%20-%20Relatorio%20Fechamento.sql) |
+| `torre_vw_FechamentoManutencao` | View com manutenção já fechada por natureza/filial. Definição em [`sql/Criacao - Relatorio Fechamento.sql`](../sql/Criacao%20-%20Relatorio%20Fechamento.sql), copiada da view em produção em 02/12/2026 |
 | `dbo.LancamentosComNaturezas` | Lançamentos financeiros com natureza — usada para extrair "compra direta" de combustível fora da TruckPag |
 
 ### PostgreSQL BI — DW migrado (schema `torre_controle`)

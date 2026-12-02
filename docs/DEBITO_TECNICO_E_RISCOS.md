@@ -18,8 +18,8 @@ Não existe um único lugar que decide "essa placa pertence a essa filial, sempr
 
 1. `EXCECOES_FORCADAS` (dict Python) em `src/filial_mapping.py`
 2. Lista de placas PET embutida direto numa query SQL em `src/extrair_dados_bluefleet.py` (linhas ~132, ~140)
-3. Três listas de placas (PET, CXJ, PMW) embutidas em `CASE WHEN` dentro de `sql/Criacao - Relatorio Fechamento.sql` (linhas ~242-255) — **as placas CXJ e PMW aí não têm equivalente em nenhum arquivo `.py`**, ou seja, só existem "documentadas" nesse `.sql`, que por sua vez pode nem ser a fonte real da view em produção (ver item 6)
-4. Overrides por usuário-criador do lançamento, também só no `.sql` (`#UsuariosFiliais`, 44 usuários mapeados para filiais "REFERÊNCIA X")
+3. Três listas de placas (PET, CXJ, PMW) embutidas em `CASE WHEN` no script antigo `sql/Criacao - Relatorio Fechamento.sql` — **as placas CXJ e PMW não têm equivalente em nenhum arquivo `.py`**. Em 02/12/2026 o arquivo foi trocado pela definição real da view, que **não usa essas listas**; elas só existem no histórico do git (commit `249983c`)
+4. Overrides por usuário-criador do lançamento (`#UsuariosFiliais`, 44 usuários mapeados para filiais "REFERÊNCIA X"), que também só existiam no script antigo e também não estão na view em produção
 
 **Risco concreto**: atualizar uma exceção de placa em `filial_mapping.py` não garante nada sobre os outros três lugares. Uma placa pode estar "corrigida" no Python e continuar errada no relatório que depende da view SQL.
 
@@ -189,3 +189,15 @@ Descoberto em 10/09/2026 ao regerar o fechamento de Agosto/2026: `src.injetar_co
 **Risco que isto expõe (continua aberto):** `injetar_compra_direta` avisa em texto quando não consegue mapear, mas **não falha** — o fechamento segue, os arquivos vão para as filiais sem a aba, e a auditoria simplesmente não mostra a seção. Nada distingue "não houve compra direta este mês" de "a compra direta inteira não foi mapeada". Valeria fazer o script sair com código de erro (ou o `fechar_mes.py` parar) quando o valor não mapeado passar de um limite.
 
 **Lição de operação:** rodar `src.executar_resumos` **apaga** as abas "Compra Direta (Fora TruckPag)" e "Resumo Geral" dos arquivos de combustível, porque regrava o arquivo do zero. Depois de qualquer regeração de resumos é obrigatório rodar `python -m src.injetar_compra_direta` de novo — no `fechar_mes.py` isso é a etapa 5, mas quem roda etapas soltas precisa lembrar.
+
+### 24. ✅ RESOLVIDO (código) / ⏳ PENDENTE (banco) — Manutenção de Novembro/2026 fechou com valores a mais
+
+Apontado pelo usuário em 02/12/2026, ao cruzar o fechamento com o BI. Eram três problemas diferentes, conferidos item a item por `IdItemOrdemServico` entre o FKM, o BI e o Bluefleet.
+
+**1. Aba "Custo por Placa" do relatório de KPIs repetia valores (código, resolvido).** `src/gerar_relatorio_kpis.py` agrupava combustível e manutenção por placa e filial e juntava os dois só pela placa. A placa que abasteceu em N filiais saía com a manutenção repetida N vezes; a placa com manutenção em duas filiais, com o combustível repetido. Em Novembro/2026: 508 linhas para 489 placas, **R$ 19.956,40 de manutenção e R$ 18.865,64 de combustível a mais** (BDD0B38 com R$ 13.505,00 em vez de R$ 6.752,50). A "Análise Frota" herdava os valores. Os FKMs das filiais e as abas por natureza e por filial **não** foram afetados. Corrigido em `montar_custo_por_placa()`, que soma cada lado por placa antes de juntar, e com `conferir_custo_por_placa()`, que avisa no console se a aba não bater com os totais do mês. Testes em `tests/test_relatorio_kpis.py`.
+
+**2. View cobrava da Gritsch veículo operando na REFERÊNCIA (banco, pendente).** Na `torre_vw_FechamentoManutencao` em produção, a regra `FilialOperacional IN ('GRITSCH - MATRIZ','GRITSCH - CWB (DIR)') → MATRIZ` vinha antes da regra da movimentação. Veículo cadastrado na Matriz e movimentado para uma REFERÊNCIA era cobrado da Gritsch. Em Novembro/2026: TAX-1C54, TBD-5E32 e TBE-3C56, movimentados para a REFERÊNCIA MARINGÁ, **14 itens, R$ 5.373,40** (R$ 4.173,40 no FKM da CWB DIR e R$ 1.200,00 no da MATRIZ). A correção está em `sql/Criacao - Relatorio Fechamento.sql`, que passou a ser a cópia fiel da view em produção (o arquivo anterior era um script antigo e divergia dela). Falta aplicar no banco. `tools/validar_fechamento.py` ganhou a checagem "Nota da REFERÊNCIA cobrada de filial Gritsch". **Decisão pendente:** nota faturada na REFERÊNCIA sem movimentação do veículo (SEK-8H47, R$ 2.625,00) continua no FKM; a regra para tirá-la está comentada no `.sql`.
+
+**3. BI contava nota duas vezes (banco do BI, fora deste repositório).** A tabela `torre_controle.torre_bi_manutencao_mensal`, por trás da `torre_vw_manutencao_telas`, guarda o que foi carregado em cada dia e não remove item cuja NF foi desvinculada depois no Bluefleet. Em Novembro/2026, a NF 131125 da UBK-4B52 foi relançada em 11/11 em itens novos, e o BI ficou com os antigos também: **5 itens, R$ 1.743,61**. Por isso o BI dava R$ 755.984,73. O valor certo, com a correção 2, é **R$ 754.241,12**, igual nas duas fontes.
+
+**Risco que continua aberto:** a view junta `dbo.Veiculos` pela placa, não pelo `IdVeiculo`. Em 02/12/2026 havia 8 placas repetidas no cadastro, sem manutenção nos últimos 24 meses. Se uma delas tiver manutenção, os itens saem em dobro.

@@ -99,6 +99,30 @@ def validar_combustivel(pasta_periodo):
 
     return anomalias
 
+COLUNAS_SINAL_REFERENCIA = (
+    "MovFilialDestino",
+    "UnidadeDeFaturamento",
+    "UnidadeDeFaturamentoContrato",
+)
+
+
+def itens_gritsch_com_referencia(df):
+    """Itens cobrados de filial Gritsch que foram movimentados ou faturados numa REFERÊNCIA.
+
+    Em Novembro/2026 a view torre_vw_FechamentoManutencao cobrou da MATRIZ
+    R$ 5.373,40 de veículos movimentados para a REFERÊNCIA MARINGÁ, porque a
+    regra da MATRIZ vinha antes da movimentação. Esta checagem avisa se isso
+    voltar a acontecer. Também aponta nota faturada numa REFERÊNCIA sem
+    movimentação do veículo, que hoje continua no FKM.
+    """
+    na_gritsch = df["FILIAL"].astype(str).str.upper().str.startswith("GRITSCH")
+    com_referencia = pd.Series(False, index=df.index)
+    for coluna in COLUNAS_SINAL_REFERENCIA:
+        if coluna in df.columns:
+            com_referencia |= df[coluna].astype(str).str.upper().str.startswith("REFER")
+    return df[na_gritsch & com_referencia]
+
+
 def validar_manutencao(pasta_periodo):
     caminho_geral = os.path.join(config.DIRETORIO_BASE_SAIDA, pasta_periodo, f"{config.obter_numero_mes()}{config.ANO[-2:]} MANUTENÇÃO GRITSCH TRANSPORTES GERAL.xlsx")
     
@@ -132,7 +156,32 @@ def validar_manutencao(pasta_periodo):
                 "tipo": "Filial Nula ou Vazia",
                 "detalhe": f"Ordem Servico: {r['OrdemServico']} | Descrição: {r['DescricaoItem']}"
             })
-            
+
+    # 3. Nota da REFERÊNCIA cobrada de filial Gritsch (uma linha por placa e nota)
+    com_referencia = itens_gritsch_com_referencia(df)
+    if not com_referencia.empty:
+        colunas_nota = ["Placa", "NumeroNF", "FILIAL"] + [
+            c for c in COLUNAS_SINAL_REFERENCIA if c in df.columns
+        ]
+        notas = (
+            com_referencia.fillna({c: "-" for c in colunas_nota})
+            .groupby(colunas_nota)["ValorTotal"]
+            .agg(["count", "sum"])
+            .reset_index()
+        )
+        for _, r in notas.iterrows():
+            anomalias.append({
+                "tabela": "Manutenção",
+                "placa": r["Placa"],
+                "tipo": "Nota da REFERÊNCIA cobrada de filial Gritsch",
+                "detalhe": (
+                    f"NF {r['NumeroNF']} | Cobrada de: {r['FILIAL']}"
+                    f" | Movimentação: {r.get('MovFilialDestino', '-')}"
+                    f" | Faturada em: {r.get('UnidadeDeFaturamento', '-')}"
+                    f" | {r['count']} item(ns), R$ {r['sum']:,.2f}"
+                ),
+            })
+
     return anomalias
 
 def main():

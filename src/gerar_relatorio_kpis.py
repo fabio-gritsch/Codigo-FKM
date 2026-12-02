@@ -90,6 +90,96 @@ def formatar_aba(ws, cor_cabecalho="0070C0"):
         ws.column_dimensions[col_letter].width = min(max(max_length + 2, 12), 50)
 
 
+def _filial_de_maior_gasto(df, coluna_filial, coluna_valor):
+    """Filial onde cada placa teve o maior gasto no mês (Series indexada pela placa)."""
+    gasto = (
+        df.groupby(["Placa_Clean", coluna_filial])[coluna_valor]
+        .sum()
+        .reset_index()
+        .sort_values(coluna_valor, ascending=False, kind="mergesort")
+    )
+    return gasto.drop_duplicates("Placa_Clean").set_index("Placa_Clean")[coluna_filial]
+
+
+def montar_custo_por_placa(df_comb, df_manut, df_frota):
+    """Monta a aba "Custo por Placa", com uma linha por placa.
+
+    Combustível e manutenção são somados por placa, cada um separado, e só
+    depois juntados. Antes os dois lados eram agrupados por placa e filial e
+    juntados só pela placa: a placa que abasteceu em N filiais saía com a
+    manutenção repetida N vezes, e a placa com manutenção em mais de uma filial
+    saía com o combustível repetido. Em Novembro/2026 isso pôs R$ 19.956,40 de
+    manutenção e R$ 18.865,64 de combustível a mais na aba e na "Análise Frota".
+
+    A coluna Filial mostra onde a placa mais gastou com combustível; se ela não
+    abasteceu no mês, onde mais gastou com manutenção.
+    """
+    comb = df_comb.groupby("Placa_Clean").agg(
+        **{"Litros": ("Litragem", "sum"), "Combustível (R$)": ("Valor total", "sum")}
+    )
+    manut = df_manut.groupby("Placa_Clean").agg(
+        **{"Manutenção (R$)": ("ValorTotal", "sum")}
+    )
+    custo = comb.join(manut, how="outer")
+    valores = ["Litros", "Combustível (R$)", "Manutenção (R$)"]
+    custo[valores] = custo[valores].fillna(0)
+
+    filial_comb = _filial_de_maior_gasto(df_comb, "Filial_Final", "Valor total")
+    filial_manut = _filial_de_maior_gasto(df_manut, "FILIAL", "ValorTotal")
+    custo["Filial"] = filial_comb.combine_first(filial_manut)
+
+    # A coluna de placa aqui se chama "Placa", não "Placa_Clean": sem apontar o
+    # nome certo o merge não acontece e a "Análise Frota" sai toda SEM GRUPO.
+    custo = custo.rename_axis("Placa").reset_index()
+    custo = enriquecer_com_frota(custo, df_frota, coluna_placa="Placa")
+
+    custo["TOTAL (R$)"] = custo["Combustível (R$)"] + custo["Manutenção (R$)"]
+    custo["% Combustível"] = (
+        (custo["Combustível (R$)"] / custo["TOTAL (R$)"] * 100).round(1).fillna(0)
+    )
+    custo["% Manutenção"] = (
+        (custo["Manutenção (R$)"] / custo["TOTAL (R$)"] * 100).round(1).fillna(0)
+    )
+
+    custo = custo.sort_values("TOTAL (R$)", ascending=False)
+    return custo[
+        [
+            "Placa",
+            "Filial",
+            "Grupo",
+            "Modelo Simplificado",
+            "Litros",
+            "Combustível (R$)",
+            "Manutenção (R$)",
+            "TOTAL (R$)",
+            "% Combustível",
+            "% Manutenção",
+        ]
+    ]
+
+
+def conferir_custo_por_placa(custo_por_placa, total_combustivel, total_manutencao):
+    """Compara a aba "Custo por Placa" com os totais do mês e lista as divergências."""
+    problemas = []
+    placas = custo_por_placa["Placa"]
+    repetidas = placas[placas.duplicated()].unique()
+    if len(repetidas) > 0:
+        problemas.append(
+            f"{len(repetidas)} placa(s) em mais de uma linha: "
+            + ", ".join(str(p) for p in repetidas[:10])
+        )
+    for coluna, esperado in (
+        ("Combustível (R$)", total_combustivel),
+        ("Manutenção (R$)", total_manutencao),
+    ):
+        soma = custo_por_placa[coluna].sum()
+        if abs(soma - esperado) > 0.01:
+            problemas.append(
+                f"{coluna} soma R$ {soma:,.2f}, mas o total do mês é R$ {esperado:,.2f}"
+            )
+    return problemas
+
+
 def gerar_relatorio_kpis():
     """Gera relatório completo de KPIs com 10 abas"""
 
@@ -675,71 +765,14 @@ def gerar_relatorio_kpis():
         )
 
     # ===== ABA 7: CUSTO POR PLACA (MELHORADO) =====
-    # Agrupar combustível por placa
-    comb_por_placa = (
-        df_comb.groupby(["Placa_Clean", "Filial_Final"])
-        .agg({"Valor total": "sum", "Litragem": "sum"})
-        .reset_index()
+    custo_por_placa = montar_custo_por_placa(df_comb, df_manut, df_frota)
+    problemas_custo = conferir_custo_por_placa(
+        custo_por_placa, total_combustivel, total_manutencao
     )
-    comb_por_placa.columns = ["Placa", "Filial", "Combustível (R$)", "Litros"]
-
-    # Agrupar manutenção por placa
-    manut_por_placa = (
-        df_manut.groupby(["Placa_Clean", "FILIAL"])
-        .agg({"ValorTotal": "sum"})
-        .reset_index()
-    )
-    manut_por_placa.columns = ["Placa", "Filial_Manut", "Manutenção (R$)"]
-
-    # Juntar dados
-    custo_por_placa = pd.merge(comb_por_placa, manut_por_placa, on="Placa", how="outer")
-    custo_por_placa["Combustível (R$)"] = custo_por_placa["Combustível (R$)"].fillna(0)
-    custo_por_placa["Manutenção (R$)"] = custo_por_placa["Manutenção (R$)"].fillna(0)
-    custo_por_placa["Litros"] = custo_por_placa["Litros"].fillna(0)
-
-    # Usar filial de combustível ou manutenção
-    custo_por_placa["Filial"] = custo_por_placa["Filial"].fillna(
-        custo_por_placa["Filial_Manut"]
-    )
-    custo_por_placa = custo_por_placa.drop(columns=["Filial_Manut"])
-
-    # Enriquecer com frota
-    # A coluna de placa aqui se chama "Placa" (renomeada de Placa_Clean acima),
-    # nao "Placa_Clean" — sem apontar o nome certo o merge nao acontece e a aba
-    # "Analise Frota" sai inteira como SEM GRUPO.
-    custo_por_placa = enriquecer_com_frota(custo_por_placa, df_frota, coluna_placa="Placa")
-
-    # Calcular total e percentuais
-    custo_por_placa["TOTAL (R$)"] = (
-        custo_por_placa["Combustível (R$)"] + custo_por_placa["Manutenção (R$)"]
-    )
-    custo_por_placa["% Combustível"] = (
-        custo_por_placa["Combustível (R$)"] / custo_por_placa["TOTAL (R$)"] * 100
-    ).round(1)
-    custo_por_placa["% Manutenção"] = (
-        custo_por_placa["Manutenção (R$)"] / custo_por_placa["TOTAL (R$)"] * 100
-    ).round(1)
-    custo_por_placa["% Combustível"] = custo_por_placa["% Combustível"].fillna(0)
-    custo_por_placa["% Manutenção"] = custo_por_placa["% Manutenção"].fillna(0)
-
-    # Ordenar do maior para o menor
-    custo_por_placa = custo_por_placa.sort_values("TOTAL (R$)", ascending=False)
-
-    # Reordenar colunas
-    custo_por_placa = custo_por_placa[
-        [
-            "Placa",
-            "Filial",
-            "Grupo",
-            "Modelo Simplificado",
-            "Litros",
-            "Combustível (R$)",
-            "Manutenção (R$)",
-            "TOTAL (R$)",
-            "% Combustível",
-            "% Manutenção",
-        ]
-    ]
+    for problema in problemas_custo:
+        print(f"   ⚠️ Custo por Placa: {problema}")
+    if not problemas_custo:
+        print("   ✅ Custo por Placa confere com os totais de combustível e manutenção")
 
     # ===== ABA 8: COMBUSTÍVEL POR REGIÃO (NOVA) =====
     # Seção A: Por Estado

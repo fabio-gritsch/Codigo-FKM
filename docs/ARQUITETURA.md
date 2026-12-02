@@ -55,10 +55,10 @@ O diagrama do [README.md](../README.md) raiz mostra a versão resumida deste mes
 Banco físico chamado `referencia` (`USE referencia;` no `.sql`, `DB_NAME=referencia` no `.env`). Tabelas/views usadas pelo código Python:
 
 - `dbo.Veiculos`, `dbo.Movimentos` (filtrado por `Unidade_movimentada = 'OPERAÇÃO'`) — frota e histórico de transferência entre filiais.
-- `[referencia].[dbo].[torre_vw_FechamentoManutencao]` — view que já vem com a manutenção fechada por natureza/filial. **A definição desta view não está neste repositório** — só a "receita" que deveria corresponder a ela está em [`sql/Criacao - Relatorio Fechamento.sql`](../sql/Criacao%20-%20Relatorio%20Fechamento.sql) (ver abaixo). Se a view for alterada direto no banco sem atualizar esse `.sql` (ou vice-versa), nada no código avisa da divergência.
+- `[referencia].[dbo].[torre_vw_FechamentoManutencao]` — view que já vem com a manutenção fechada por natureza/filial. A definição está em [`sql/Criacao - Relatorio Fechamento.sql`](../sql/Criacao%20-%20Relatorio%20Fechamento.sql), copiada da view em produção em 02/12/2026 (antes o arquivo era um script antigo, diferente da view real). Se a view for alterada direto no banco sem atualizar esse `.sql` (ou vice-versa), nada no código avisa da divergência; o cabeçalho do arquivo traz o `SELECT OBJECT_DEFINITION(...)` para conferir.
 - `dbo.LancamentosComNaturezas` — usada só por `torre_dados.py` para extrair "compra direta" (combustível fora da TruckPag).
 
-Tabelas-base por trás da view (visíveis só no `.sql`, não referenciadas diretamente em nenhum `.py`): `dbo.ItensOrdemServico`, `dbo.NotasFiscais`, `dbo.GruposDespesa`, `dbo.NaturezasFinanceiras`, `dbo.OcorrenciasManutencao`, `dbo.ContratosComerciais`, `dbo.HistoricoSituacaoVeiculos`, `dbo.Usuarios`.
+Tabelas-base por trás da view (visíveis só no `.sql`, não referenciadas diretamente em nenhum `.py`): `dbo.ItensOrdemServico`, `dbo.NotasFiscais`, `dbo.GruposDespesa`, `dbo.NaturezasFinanceiras`, `dbo.Veiculos` (junta pela placa), `dbo.OcorrenciasManutencao`, `dbo.ContratosComerciais`, `dbo.HistoricoSituacaoVeiculos`, `dbo.Movimentos`, `dbo.OrdensServico`.
 
 A conexão com esse banco é reimplementada **de forma independente em 3 lugares** (`src/filial_mapping.py`, `src/executar_frota.py`, `tools/gerar_fkm_matriz.py`) — nenhuma reusa uma função comum. Funciona, mas qualquer mudança de driver/porta precisa ser replicada nos três.
 
