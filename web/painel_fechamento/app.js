@@ -72,6 +72,12 @@ function totalPendencias(filial) {
 
 function resumoPendencias(filial) {
   if (filial.status === "AGUARDANDO") {
+    if (filial.origem_conjunta) {
+      return { principal: "Aguardando retorno conjunto", meta: `O FKM de ${filial.origem_conjunta_nome} cobre esta filial` };
+    }
+    if (!filial.retorno_exigido) {
+      return { principal: "Retorno não recebido", meta: "Acompanhada sem cobrança automática" };
+    }
     return { principal: "Retorno não recebido", meta: "Aguardando arquivo na pasta" };
   }
   if (filial.status === "APROVADO") {
@@ -90,18 +96,31 @@ function resumoPendencias(filial) {
 
 function renderMetricas() {
   const r = estado.dados.resumo;
-  $("#m-esperadas").textContent = r.esperadas;
-  $("#m-entregues").textContent = r.entregues;
-  $("#m-aprovadas").textContent = r.aprovadas;
-  $("#m-rejeitadas").textContent = r.rejeitadas;
-  $("#m-aguardando").textContent = r.aguardando;
-  $("#f-todos").textContent = estado.dados.filiais.length;
-  $("#f-aprovadas").textContent = r.aprovadas;
-  $("#f-rejeitadas").textContent = r.rejeitadas;
-  $("#f-aguardando").textContent = r.aguardando;
+  const filiais = estado.dados.filiais;
+  const acompanhadas = filiais.length;
+  const entregues = filiais.filter((item) => item.entregue).length;
+  const aprovadas = filiais.filter((item) => item.status === "APROVADO").length;
+  const rejeitadas = filiais.filter((item) => item.status === "REJEITADO").length;
+  const aguardando = filiais.filter((item) => item.status === "AGUARDANDO").length;
+  $("#m-esperadas").textContent = acompanhadas;
+  $("#m-entregues").textContent = entregues;
+  $("#m-aprovadas").textContent = aprovadas;
+  $("#m-rejeitadas").textContent = rejeitadas;
+  $("#m-aguardando").textContent = aguardando;
+  $("#f-todos").textContent = acompanhadas;
+  $("#f-aprovadas").textContent = aprovadas;
+  $("#f-rejeitadas").textContent = rejeitadas;
+  $("#f-aguardando").textContent = aguardando;
+  const semCobranca = r.sem_retorno_exigido || [];
+  const fora = r.fora_acompanhamento || [];
+  $("#escopo-acompanhamento").textContent =
+    `${r.filiais_cadastradas} filiais no cadastro · ${r.configuracoes_envio} com envio próprio · `
+    + `${acompanhadas} no acompanhamento. ${r.esperadas} filiais entram na regra de cobrança; `
+    + `${semCobranca.length} ${semCobranca.length === 1 ? "acompanhada" : "acompanhadas"} sem cobrança automática${semCobranca.length ? ` (${semCobranca.join(", ")})` : ""}.`
+    + `${fora.length ? ` Fora da lista nesta competência: ${fora.join(", ")}.` : ""}`;
   $("#periodo").textContent = `${estado.dados.periodo.mes}/${estado.dados.periodo.ano}`;
-  $("#progresso-texto").textContent = `${r.entregues} de ${r.esperadas}`;
-  const percentual = r.esperadas ? Math.min(100, (r.entregues / r.esperadas) * 100) : 0;
+  $("#progresso-texto").textContent = `${entregues} de ${acompanhadas}`;
+  const percentual = acompanhadas ? Math.min(100, (entregues / acompanhadas) * 100) : 0;
   $("#progresso-barra").style.width = `${percentual}%`;
   $("#ultima-atualizacao").textContent = `Atualizado em ${dataHoraCompleta(estado.dados.atualizado_em)}`;
 }
@@ -221,7 +240,9 @@ function historicoVersoes(filial) {
 function textoResumo(filial) {
   const linhas = [`FKM ${filial.nome} — ${rotuloStatus[filial.status]}`];
   if (!filial.entregue) {
-    linhas.push("Retorno ainda não recebido.");
+    linhas.push(filial.origem_conjunta
+      ? `Aguardando retorno conjunto pelo FKM de ${filial.origem_conjunta_nome}.`
+      : "Retorno ainda não recebido.");
     return linhas.join("\n");
   }
   const p = filial.pendencias;
@@ -248,7 +269,9 @@ function abrirDrawer(chave) {
   </div>`;
 
   if (filial.status === "AGUARDANDO") {
-    corpo += `<section class="detail-section"><h3>Retorno ainda não recebido</h3><p>Assim que o arquivo .xls for colocado em dados/retornados, clique em Atualizar e ele aparecerá aqui.</p></section>`;
+    corpo += filial.origem_conjunta
+      ? `<section class="detail-section"><h3>Aguardando retorno conjunto</h3><p>O FKM de ${escapeHtml(filial.origem_conjunta_nome)} cobre esta filial. Não é necessário receber um arquivo separado.</p></section>`
+      : `<section class="detail-section"><h3>Retorno ainda não recebido</h3><p>Assim que o arquivo .xls for colocado em dados/retornados, clique em Atualizar e ele aparecerá aqui.</p></section>`;
   } else if (filial.status === "APROVADO") {
     corpo += `<section class="detail-section"><h3>Arquivo aprovado</h3><p>A auditoria não encontrou divergências que impeçam o fechamento.</p><div class="file-meta"><span>${escapeHtml(filial.arquivo)}</span><span>${dataHoraCompleta(filial.modificado_em)}</span></div></section>`;
   } else {
@@ -346,6 +369,7 @@ const rotuloEntregaContato = {
   NORMAL: "Envio próprio",
   ANEXADA: "Enviada junto",
   SEM_FKM: "Sem FKM",
+  SEM_RETORNO: "Sem retorno",
 };
 
 const rotuloStatusContato = {

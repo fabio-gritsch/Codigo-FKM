@@ -92,6 +92,53 @@ def test_montar_dados_painel_combina_entregue_e_aguardando(monkeypatch):
     assert not math.isnan(dados["resumo"]["falta_declarar"])
 
 
+def test_esperadas_usam_codigos_oficiais_e_excluem_retornos_especiais(tmp_path, monkeypatch):
+    for nome in (
+        "GRITSCH - CWB BASE", "GRITSCH - CWB DIR", "GRITSCH - SAO BASE",
+        "GRITSCH - CGR", "GRITSCH - BERTUZO", "GRITSCH - MATRIZ",
+        "GRITSCH - PET", "GRITSCH - NAL", "GRITSCH - RIA",
+    ):
+        (tmp_path / nome).mkdir()
+    monkeypatch.setattr(painel.auditoria, "_pasta_oficial_mes", lambda: str(tmp_path))
+
+    assert painel.auditoria._filiais_esperadas() == {
+        "GRITSCH - CWB (BASE)", "GRITSCH - SÃO (BASE)",
+        "GRITSCH - CGR", "GRITSCH - PET", "GRITSCH - NAL", "GRITSCH - RIA",
+    }
+
+
+def test_acompanhamento_mostra_filiais_sem_cobranca_e_nomes_do_cadastro(tmp_path, monkeypatch):
+    (tmp_path / "GRITSCH - CWB DIR").mkdir()
+    monkeypatch.setattr(painel.auditoria, "_pasta_oficial_mes", lambda: str(tmp_path))
+    coleta = {
+        "resultados": [],
+        "esperadas": {"GRITSCH - CGR", "GRITSCH - PET", "GRITSCH - NAL", "GRITSCH - RIA"},
+    }
+    monkeypatch.setattr(painel.auditoria, "coletar_resultados_auditoria", lambda *args: coleta)
+    monkeypatch.setattr(painel.auditoria, "resumo_compra_direta_do_mes", lambda: [])
+    monkeypatch.setattr(painel, "carregar_destinatarios_csv", lambda _: [
+        {"filial": "GRITSCH - PET", "nome_exibicao": "Pelotas"},
+        {"filial": "GRITSCH - NAL", "nome_exibicao": "Nova Alvorada"},
+        {"filial": "GRITSCH - RIA", "nome_exibicao": "Santa Maria"},
+        {"filial": "GRITSCH - CWB (DIR)", "nome_exibicao": "Curitiba (Diretoria)"},
+    ])
+
+    dados = painel.montar_dados_painel()
+    por_filial = {item["filial"]: item for item in dados["filiais"]}
+
+    assert dados["resumo"]["esperadas"] == 4
+    assert dados["resumo"]["acompanhadas"] == 6
+    assert set(dados["resumo"]["sem_retorno_exigido"]) == {"Bertuzo", "Curitiba (Diretoria)"}
+    assert "GRITSCH - BERTUZO" in por_filial
+    assert por_filial["GRITSCH - BERTUZO"]["origem_conjunta"] == "GRITSCH - CGR"
+    assert por_filial["GRITSCH - BERTUZO"]["origem_conjunta_nome"] == "Campo Grande"
+    assert por_filial["GRITSCH - CWB (DIR)"]["nome"] == "Curitiba (Diretoria)"
+    assert por_filial["GRITSCH - CWB (DIR)"]["status"] == "AGUARDANDO"
+    assert por_filial["GRITSCH - PET"]["nome"] == "Pelotas"
+    assert por_filial["GRITSCH - NAL"]["nome"] == "Nova Alvorada"
+    assert por_filial["GRITSCH - RIA"]["nome"] == "Santa Maria"
+
+
 def _contato(filial="GRITSCH - BLN", responsavel="Responsável"):
     return {
         "filial": filial,
@@ -149,6 +196,8 @@ def test_montar_contatos_inclui_regras_especiais(tmp_path):
     assert not por_filial["GRITSCH - BERTUZO"]["editavel"]
     assert por_filial["GRITSCH - MATRIZ"]["entrega"] == "SEM_FKM"
     assert not por_filial["GRITSCH - MATRIZ"]["editavel"]
+    assert por_filial["GRITSCH - CWB (DIR)"]["entrega"] == "SEM_RETORNO"
+    assert por_filial["GRITSCH - CWB (DIR)"]["editavel"]
 
 
 def test_montar_cobrancas_exclui_regras_especiais(monkeypatch):
@@ -161,6 +210,7 @@ def test_montar_cobrancas_exclui_regras_especiais(monkeypatch):
                 {"filial": "GRITSCH - BLN", "nome": "Blumenau", "sigla": "BLN", "status": "AGUARDANDO"},
                 {"filial": "GRITSCH - BERTUZO", "nome": "Bertuzo", "sigla": "BERTUZO", "status": "AGUARDANDO"},
                 {"filial": "GRITSCH - MATRIZ", "nome": "Matriz", "sigla": "MATRIZ", "status": "AGUARDANDO"},
+                {"filial": "GRITSCH - CWB (DIR)", "nome": "Diretoria", "sigla": "CWB DIR", "status": "AGUARDANDO"},
             ],
         },
     )
@@ -186,6 +236,7 @@ def test_montar_cobrancas_exclui_regras_especiais(monkeypatch):
     assert dados["pendentes"][0]["filial"] == "GRITSCH - BLN"
     assert "GRITSCH - BERTUZO" in dados["ignoradas"]
     assert "GRITSCH - MATRIZ" in dados["ignoradas"]
+    assert "GRITSCH - CWB (DIR)" in dados["ignoradas"]
 
 
 def test_etapa_sensivel_exige_palavra_de_confirmacao():

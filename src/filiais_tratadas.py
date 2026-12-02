@@ -9,7 +9,8 @@ entra em FKM nenhum.
    FILIAIS_VALIDAS          -> nomes oficiais aceitos (filial nova entra aqui ANTES de ser usada)
    EXCECOES_FORCADAS        -> placa -> filial (vale para combustível, manutenção e frota)
    PLACAS_EXCLUIDAS         -> placas que não entram em FKM nenhum
-   FILIAIS_SEM_FKM          -> filiais que têm pasta mas ninguém devolve o FKM
+   FILIAIS_SEM_FKM          -> filiais sem envio próprio nem devolução
+   FILIAIS_SEM_RETORNO      -> filiais sem devolução, mesmo que recebam o envio inicial
    FILIAIS_ANEXADAS_JUNTO   -> filial cujos arquivos vão no e-mail de outra
    UNIDADES_NAO_OPERACIONAIS-> unidades do Bluefleet que não são FKM Gritsch
 
@@ -51,9 +52,13 @@ FILIAIS_VALIDAS = {
 # interno), mas não há gestor que receba e preencha. Sem esta lista, elas
 # apareceriam em "Não recebidos" na auditoria todo mês — e um aviso que sempre
 # aparece é um aviso que ninguém lê.
-FILIAIS_SEM_FKM = { # Nova Alvorada — sem destinatário (decisão de 02/10/2026)
+FILIAIS_SEM_FKM = {
     "GRITSCH - MATRIZ",
 }
+
+# A Diretoria recebe o FKM inicial, mas não precisa devolver a planilha.
+# Também ficam fora da cobrança as unidades sem FKM próprio.
+FILIAIS_SEM_RETORNO = FILIAIS_SEM_FKM | {"GRITSCH - CWB (DIR)"}
 
 # Exceções forçadas para filiais específicas (centralizado)
 # Placas que devem SEMPRE ir para uma filial específica, independente da lógica temporal.

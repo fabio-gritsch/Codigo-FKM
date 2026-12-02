@@ -47,7 +47,7 @@ from src.filial_mapping import (
     FILIAIS_SEM_FKM,
     canonizar_filial_excecao,
 )
-from src.filiais_tratadas import EXCECOES_FORCADAS, FILIAIS_VALIDAS
+from src.filiais_tratadas import EXCECOES_FORCADAS, FILIAIS_SEM_RETORNO, FILIAIS_VALIDAS
 from tools import validar_retorno_fkms as auditoria
 from tools.relatorio_manutencao import periodos_disponiveis, montar_relatorio, gerar_pdf
 from tools.relatorio_manutencao import _manutencoes as lancamentos_manutencao_periodo
@@ -305,11 +305,16 @@ def _aplicar_entregas_conjuntas_web(filiais):
     por_filial = {item["filial"]: item for item in filiais}
     for anfitria, anexadas in FILIAIS_ANEXADAS_JUNTO.items():
         origem = por_filial.get(anfitria)
-        if not origem or not origem["entregue"]:
+        if not origem:
             continue
         for filial_anexada in anexadas:
             destino = por_filial.get(filial_anexada)
             if not destino:
+                continue
+            if not origem["entregue"]:
+                if not destino["entregue"]:
+                    destino["origem_conjunta"] = anfitria
+                    destino["origem_conjunta_nome"] = origem["nome"]
                 continue
             destino.update(
                 {
@@ -325,6 +330,7 @@ def _aplicar_entregas_conjuntas_web(filiais):
                     ],
                     "pendencias": copy.deepcopy(origem["pendencias"]),
                     "origem_conjunta": anfitria,
+                    "origem_conjunta_nome": origem["nome"],
                 }
             )
     return filiais
@@ -364,18 +370,52 @@ def montar_dados_painel():
         item["filial"]: dict(item)
         for item in auditoria.resumo_compra_direta_do_mes()
     }
-    pastas = sorted(set(coleta["esperadas"]) | set(por_filial))
+    anexadas_do_mes = {
+        anexada
+        for anfitria, anexadas in FILIAIS_ANEXADAS_JUNTO.items()
+        if anfitria in coleta["esperadas"]
+        for anexada in anexadas
+    }
+    pasta_mes = Path(auditoria._pasta_oficial_mes())
+    sem_cobranca_visiveis = (
+        {canonizar_filial_excecao(pasta.name) for pasta in pasta_mes.iterdir() if pasta.is_dir()}
+        & (FILIAIS_SEM_RETORNO - FILIAIS_SEM_FKM)
+        if pasta_mes.is_dir() else set()
+    )
+    pastas = sorted(set(coleta["esperadas"]) | set(por_filial) | anexadas_do_mes | sem_cobranca_visiveis)
     filiais = [
         _montar_filial(pasta, por_filial.get(pasta, []), compras.get(pasta))
         for pasta in pastas
     ]
+    nomes_cadastrados = {
+        contato["filial"]: contato["nome_exibicao"]
+        for contato in carregar_destinatarios_csv(ARQUIVO_CONTATOS)
+    }
+    for filial in filiais:
+        filial["nome"] = nomes_cadastrados.get(filial["filial"], filial["nome"])
     _aplicar_entregas_conjuntas_web(filiais)
     ordem_status = {"REJEITADO": 0, "AGUARDANDO": 1, "APROVADO": 2}
     filiais.sort(key=lambda item: (ordem_status[item["status"]], item["nome"]))
 
     esperadas = set(coleta["esperadas"])
+    for filial in filiais:
+        filial["retorno_exigido"] = filial["filial"] in esperadas
     filiais_esperadas = [item for item in filiais if item["filial"] in esperadas]
+    cadastradas_sem_lista = FILIAIS_VALIDAS - {item["filial"] for item in filiais}
+    anexadas = {anexada for filiais_anexadas in FILIAIS_ANEXADAS_JUNTO.values()
+                for anexada in filiais_anexadas}
     resumo = {
+        "filiais_cadastradas": len(FILIAIS_VALIDAS),
+        "configuracoes_envio": sum(
+            filial in FILIAIS_VALIDAS and filial not in anexadas | FILIAIS_SEM_FKM
+            for filial in nomes_cadastrados
+        ),
+        "acompanhadas": len(filiais),
+        "sem_retorno_exigido": [item["nome"] for item in filiais if not item["retorno_exigido"]],
+        "fora_acompanhamento": [
+            nomes_cadastrados.get(filial, _nome_exibicao(filial))
+            for filial in sorted(cadastradas_sem_lista)
+        ],
         "esperadas": len(filiais_esperadas),
         "entregues": sum(item["entregue"] for item in filiais_esperadas),
         "aprovadas": sum(item["status"] == "APROVADO" for item in filiais_esperadas),
@@ -831,6 +871,9 @@ def montar_dados_contatos(
         elif sem_fkm:
             entrega = "SEM_FKM"
             motivo = "Filial interna sem devolução de FKM."
+        elif filial in FILIAIS_SEM_RETORNO:
+            entrega = "SEM_RETORNO"
+            motivo = "Recebe o FKM inicial, mas não precisa devolvê-lo."
         else:
             entrega = "NORMAL"
             motivo = "Envio próprio para os destinatários cadastrados."
@@ -1187,7 +1230,7 @@ def montar_dados_cobranca():
     contatos = montar_dados_contatos()["contatos"]
     por_filial = {item["filial"]: item for item in contatos}
     anexadas = set(_filiais_especiais())
-    ignoradas = set(FILIAIS_SEM_FKM) | anexadas
+    ignoradas = set(FILIAIS_SEM_RETORNO) | anexadas
     pendentes = []
     for filial in painel["filiais"]:
         if filial["status"] != "AGUARDANDO" or filial["filial"] in ignoradas:

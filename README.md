@@ -257,8 +257,9 @@ ou reduziram a manutenção; clicar na placa abre os lançamentos disponíveis. 
 antigos sem dados brutos apresentam o valor consolidado por placa.
 
 Em **Cobrar envios**, o painel seleciona apenas filiais esperadas cujo retorno ainda
-não foi encontrado. Filiais sem FKM próprio e filiais anexadas ao envio de outra
-unidade são excluídas automaticamente. A cobrança pode ser individual por e-mail,
+não foi encontrado. Filiais sem FKM próprio, a Diretoria (que recebe o FKM mas não
+precisa devolvê-lo) e filiais anexadas ao envio de outra unidade são excluídas
+automaticamente. A cobrança pode ser individual por e-mail,
 usando o cadastro local, ou consolidada em um espaço do Google Chat. Para habilitar
 o Chat, adicione ao `.env` o webhook do espaço:
 

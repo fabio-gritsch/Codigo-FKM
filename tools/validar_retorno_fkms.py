@@ -17,9 +17,10 @@ from src.filial_mapping import (
     EXCECOES_COMBUSTIVEL_ATIVAS as EXCECOES_COMBUSTIVEL,
     EXCECOES_FORCADAS_ATIVAS as EXCECOES_FORCADAS,
     EXCECOES_MANUTENCAO_ATIVAS as EXCECOES_MANUTENCAO,
-    FILIAIS_SEM_FKM,
+    FILIAIS_ANEXADAS_JUNTO,
     PLACAS_EXCLUIDAS_ATIVAS as PLACAS_EXCLUIDAS,
 )
+from src.filiais_tratadas import FILIAIS_SEM_RETORNO
 
 
 def _pasta_oficial_mes():
@@ -49,10 +50,10 @@ MAPA_FILIAIS_NOME_PASTA = {
     "Gritsch Criciuma": "GRITSCH - CRI",
     "Gritsch Criciúma": "GRITSCH - CRI",
     "Gritsch Cuiabá": "GRITSCH - CGB",
-    "Gritsch Curitiba": "GRITSCH - CWB BASE",
-    "Gritsch Curitiba Base": "GRITSCH - CWB BASE",
-    "Gritsch Curitiba Dir": "GRITSCH - CWB DIR",
-    "Gritsch Diretoria": "GRITSCH - CWB DIR",
+    "Gritsch Curitiba": "GRITSCH - CWB (BASE)",
+    "Gritsch Curitiba Base": "GRITSCH - CWB (BASE)",
+    "Gritsch Curitiba Dir": "GRITSCH - CWB (DIR)",
+    "Gritsch Diretoria": "GRITSCH - CWB (DIR)",
     "Gritsch Curitibanos": "GRITSCH - CTB",
     "Gritsch Florianópolis": "GRITSCH - FLN",
     "Gritsch Goiânia": "GRITSCH - GOI",
@@ -71,9 +72,9 @@ MAPA_FILIAIS_NOME_PASTA = {
     "Gritsch Porto Alegre": "GRITSCH - POA",
     "Gritsch Rondonópolis": "GRITSCH - RDN",
     "Gritsch Rio Verde": "GRITSCH - RVD",
-    "Gritsch São Paulo": "GRITSCH - SAO BASE",
-    "Gritsch São Paulo Base": "GRITSCH - SAO BASE",
-    "Gritsch São Paulo Perus": "GRITSCH - SAO BASE",
+    "Gritsch São Paulo": "GRITSCH - SÃO (BASE)",
+    "Gritsch São Paulo Base": "GRITSCH - SÃO (BASE)",
+    "Gritsch São Paulo Perus": "GRITSCH - SÃO (BASE)",
     "Gritsch Sinop": "GRITSCH - SNO",
     "Gritsch Salvador": "GRITSCH - SSA",
     "Gritsch Santa Maria": "GRITSCH - RIA",
@@ -381,11 +382,11 @@ def auditar_arquivo(caminho_fkm, mes_ano_fkm):
                 
     if not branch_name_raw or pd.isna(branch_name_raw):
         # Fallback pelo nome do arquivo
-        base_name = os.path.basename(caminho_fkm).upper()
+        base_name = _chave_texto(os.path.basename(caminho_fkm))
         # Procura siglas de filiais no nome do arquivo
         sigla_encontrada = None
         for k, v in MAPA_FILIAIS_NOME_PASTA.items():
-            sigla = v.split("-")[-1].strip()
+            sigla = _chave_texto(v.split("-")[-1].strip())
             if sigla in base_name:
                 sigla_encontrada = sigla
                 branch_name_raw = k
@@ -980,17 +981,19 @@ def _filiais_esperadas():
     pasta_mes = _pasta_oficial_mes()
     if not os.path.isdir(pasta_mes):
         return set()
-    # FILIAIS_SEM_FKM ficam de fora: têm pasta, mas não há gestor que devolva
-    # o arquivo, então cobrá-las seria ruído fixo em todo fechamento.
-    conhecidas = set(MAPA_FILIAIS_NOME_PASTA.values()) - FILIAIS_SEM_FKM
+    # A Diretoria recebe o envio inicial, mas não devolve FKM. Bertuzo volta
+    # junto com Campo Grande e também não exige retorno próprio.
+    anexadas = {filial for filiais in FILIAIS_ANEXADAS_JUNTO.values() for filial in filiais}
+    conhecidas = {canonizar_filial_excecao(nome) for nome in MAPA_FILIAIS_NOME_PASTA.values()}
+    conhecidas -= FILIAIS_SEM_RETORNO | anexadas | {None}
     esperadas = set()
     for nome in os.listdir(pasta_mes):
         if not os.path.isdir(os.path.join(pasta_mes, nome)):
             continue
-        equivalente = next((c for c in sorted(conhecidas)
-                            if canonizar_filial_excecao(c) == canonizar_filial_excecao(nome)), None)
+        equivalente = canonizar_filial_excecao(nome)
         if equivalente:
-            esperadas.add(equivalente)
+            if equivalente in conhecidas:
+                esperadas.add(equivalente)
     return esperadas
 
 

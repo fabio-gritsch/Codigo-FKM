@@ -604,7 +604,14 @@ def test_excecao_exclusiva_de_combustivel_prevalece_sobre_historico():
     assert resultado.loc[0, "Centro de custo (Original)"] == "GRITSCH - CSC"
 
 
-def test_excecao_de_manutencao_e_aplicada_depois_do_historico():
+def test_excecao_de_manutencao_e_aplicada_depois_do_historico(monkeypatch):
+    from src import filial_mapping
+
+    monkeypatch.setattr(
+        filial_mapping,
+        "EXCECOES_MANUTENCAO_ATIVAS",
+        {"RHQ4D38": "GRITSCH - CWB (BASE)"},
+    )
     registros = pd.DataFrame(
         {
             "Placa": ["RHQ-4D38"],
