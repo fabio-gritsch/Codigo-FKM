@@ -121,6 +121,7 @@ EXCECOES_FORCADAS = {
     "UCB4H75": "GRITSCH - RIA",     # Agosto/2026 - JOAO (3/4)
     "SFK1E50": "GRITSCH - RIA",     # Agosto/2026 - LEANDRO (Toco)
     "TAI9A24": "GRITSCH - RIA",     # Agosto/2026 - GUILHERME (Strada Alegrete - Envelopamento)
+    "SFD2H37": "GRITSCH - RIA",
 }
 
 # Placas excluídas da frota (sinistrados, indenizados, baixados, veículos para venda / desmobilizados)
