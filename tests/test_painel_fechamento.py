@@ -232,13 +232,18 @@ def test_virada_de_mes_abre_novo_estado(tmp_path, monkeypatch):
     monkeypatch.setattr(painel, "ARQUIVO_ESTADO_OPERACAO", tmp_path / "operacao.json")
     painel.registrar_envio_externo()
 
-    monkeypatch.setattr(painel.config, "MES", "Novembro")
-    monkeypatch.setattr(painel.config, "ANO", "2026")
-    monkeypatch.setattr(painel.config, "PASTA_PERIODO", "Novembro 2026")
+    mes_atual = int(painel.config.obter_numero_mes())
+    mes_seguinte = mes_atual % 12 + 1
+    ano_seguinte = int(painel.config.ANO) + (mes_atual == 12)
+    nome_mes = painel.NOMES_MESES[mes_seguinte - 1]
+    novo_periodo = f"{nome_mes} {ano_seguinte}"
+    monkeypatch.setattr(painel.config, "MES", nome_mes)
+    monkeypatch.setattr(painel.config, "ANO", str(ano_seguinte))
+    monkeypatch.setattr(painel.config, "PASTA_PERIODO", novo_periodo)
 
     novo_estado = painel._ler_estado_operacao()
 
-    assert novo_estado["periodo"] == "Novembro 2026"
+    assert novo_estado["periodo"] == novo_periodo
     assert "enviar_fkms" not in novo_estado["execucoes"]
 
 

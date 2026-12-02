@@ -550,10 +550,12 @@ function renderOperacao() {
   $("#excecoes-resumo").textContent = `${ex.placas_forcadas} placas forçadas, ${ex.placas_excluidas} excluídas e ${regrasCusto} regras específicas de custo.`;
   aplicarStatusEtapa("excecoes", ex.revisadas_em ? "done" : "", ex.revisadas_em ? "Revisado" : "Pendente");
   $("#confirmar-excecoes").textContent = ex.revisadas_em ? `Revisado em ${dataHora(ex.revisadas_em)}` : "Marcar como revisadas";
+  $("#fechamento-orientacao").hidden = Boolean(ex.revisadas_em);
 
-  $("#saida-resumo").textContent = dados.saida.existe ? `${dados.saida.arquivos} planilhas detectadas` : "Nenhuma saída detectada";
+  const saidaPronta = dados.saida.arquivos > 0;
+  $("#saida-resumo").textContent = saidaPronta ? `${dados.saida.arquivos} planilhas detectadas` : "Nenhuma saída detectada";
   const fechamento = dados.execucoes.fechamento;
-  aplicarStatusEtapa("fechamento", fechamento?.status === "ERRO" ? "error" : (dados.saida.existe ? "done" : ""), fechamento?.status === "ERRO" ? "Com erro" : (dados.saida.existe ? "Gerado" : "Pendente"));
+  aplicarStatusEtapa("fechamento", fechamento?.status === "ERRO" ? "error" : (saidaPronta ? "done" : ""), fechamento?.status === "ERRO" ? "Com erro" : (saidaPronta ? "Gerado" : "Pendente"));
   const envio = dados.execucoes.enviar_fkms;
   aplicarStatusEtapa("enviar_fkms", envio?.status === "SUCESSO" ? "done" : (envio?.status === "ERRO" ? "error" : ""), envio?.status === "SUCESSO" ? "Enviado" : (envio?.status === "ERRO" ? "Com erro" : "Pendente"));
   const envioConcluido = envio?.status === "SUCESSO";
@@ -564,6 +566,7 @@ function renderOperacao() {
   $("#marcar-envio-externo").textContent = envioConcluido ? "Reabrir etapa" : "Marcar como já enviado";
   const botaoEnviar = document.querySelector('[data-executar="enviar_fkms"]');
   botaoEnviar.hidden = envioConcluido;
+  $("#envio-orientacao").hidden = saidaPronta || envioConcluido;
 
   const a = dados.auditoria;
   $("#retornos-resumo").textContent = `${a.entregues} de ${a.esperadas} recebidos · ${a.aprovadas} aprovados · ${a.rejeitadas} com erros.`;
@@ -576,20 +579,31 @@ function renderOperacao() {
   const pdfOk = dados.artefatos.pdf_mensal;
   aplicarStatusEtapa("pdfs", pdfOk ? "done" : "", pdfOk ? "Gerado" : "Opcional");
   aplicarStatusEtapa("arquivar", dados.artefatos.arquivado ? "done" : "", dados.artefatos.arquivado ? "Arquivado" : "Etapa final");
+  const bloqueioArquivo = $("#arquivar-orientacao");
+  const pendenciasArquivo = [];
+  if (a.aguardando > 0) pendenciasArquivo.push(`${a.aguardando} retorno(s) aguardando`);
+  if (a.rejeitadas > 0) pendenciasArquivo.push(`${a.rejeitadas} retorno(s) com erros`);
+  bloqueioArquivo.hidden = dados.artefatos.arquivado || pendenciasArquivo.length === 0;
+  bloqueioArquivo.textContent = pendenciasArquivo.length
+    ? `Antes de arquivar, conclua a validação da etapa 4: ${pendenciasArquivo.join(" e ")}.`
+    : "";
 
-  const concluidas = [ex.revisadas_em, dados.saida.existe, envio?.status === "SUCESSO", a.esperadas > 0 && a.aprovadas === a.esperadas, cobrancas.total === 0, pdfOk, dados.artefatos.arquivado].filter(Boolean).length;
+  const concluidas = [ex.revisadas_em, saidaPronta, envio?.status === "SUCESSO", a.esperadas > 0 && a.aprovadas === a.esperadas, cobrancas.total === 0, pdfOk, dados.artefatos.arquivado].filter(Boolean).length;
   $("#op-progress-label").textContent = `${concluidas} de 7 concluídas`;
   const jobAtivo = dados.job?.status === "EXECUTANDO";
   $("#marcar-envio-externo").disabled = jobAtivo;
   document.querySelectorAll("[data-executar]").forEach((botao) => {
     let bloqueado = jobAtivo;
     if (botao.dataset.executar === "fechamento") bloqueado ||= !ex.revisadas_em;
-    if (botao.dataset.executar === "enviar_fkms") bloqueado ||= !dados.saida.existe || envioConcluido;
+    if (botao.dataset.executar === "enviar_fkms") bloqueado ||= !saidaPronta || envioConcluido;
     if (botao.dataset.executar === "arquivar") {
       bloqueado ||= dados.artefatos.arquivado || a.aguardando > 0 || a.rejeitadas > 0;
       botao.textContent = dados.artefatos.arquivado ? "Arquivado" : "Arquivar competência";
     }
     botao.disabled = bloqueado;
+    if (botao.dataset.executar === "fechamento") botao.title = !ex.revisadas_em ? "Conclua a etapa 1: revisar exceções." : "";
+    if (botao.dataset.executar === "enviar_fkms") botao.title = !saidaPronta ? "Conclua a etapa 2: processar fechamento." : "";
+    if (botao.dataset.executar === "arquivar") botao.title = pendenciasArquivo.length ? "Conclua a etapa 4: validar retornos." : "";
   });
   renderJob(dados.job);
 }
@@ -659,12 +673,17 @@ async function executarEtapa(botao) {
   botao.disabled = true;
   try {
     const retorno = await postJson("/api/operacao/executar", { etapa, confirmacao });
+    if (estado.operacaoDados) {
+      estado.operacaoDados.job = retorno.job;
+      renderOperacao();
+    }
     mostrarToast(retorno.mensagem);
     await carregarOperacao(true);
   } catch (erro) {
     mostrarToast(erro.message);
   } finally {
-    botao.disabled = false;
+    if (estado.operacaoDados) renderOperacao();
+    else botao.disabled = false;
   }
 }
 

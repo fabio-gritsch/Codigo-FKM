@@ -98,11 +98,13 @@
                 </article>
                 <article class="workflow-step" id="etapa-fechamento">
                   <div class="step-number">2</div><div class="step-content"><div class="step-heading"><div><h4>Processar fechamento</h4><p>Extrai as bases e gera combustível, manutenção, frota, compra direta e KPIs.</p></div><span class="step-status">Pendente</span></div>
-                  <div class="step-actions"><span id="saida-resumo">Nenhuma saída detectada</span><button class="primary-button" data-executar="fechamento" type="button">Executar fechamento</button></div></div>
+                  <div class="step-actions"><span id="saida-resumo">Nenhuma saída detectada</span><button class="primary-button" data-executar="fechamento" type="button">Executar fechamento</button></div>
+                  <p class="step-prerequisite" id="fechamento-orientacao" hidden>Antes de executar, revise as regras da etapa 1 e clique em “Marcar como revisadas”.</p></div>
                 </article>
                 <article class="workflow-step" id="etapa-enviar_fkms">
                   <div class="step-number">3</div><div class="step-content"><div class="step-heading"><div><h4>Enviar planilhas</h4><p>Dispara os arquivos gerados aos contatos cadastrados. Esta ação envia e-mails reais.</p></div><span class="step-status">Pendente</span></div>
-                  <div class="step-actions"><span id="envio-resumo">Ainda não registrado nesta competência</span><button class="secondary-button" id="marcar-envio-externo" type="button">Marcar como já enviado</button><button class="primary-button" data-executar="enviar_fkms" data-confirmacao="ENVIAR" type="button">Enviar FKMs</button></div></div>
+                  <div class="step-actions"><span id="envio-resumo">Ainda não registrado nesta competência</span><button class="secondary-button" id="marcar-envio-externo" type="button">Marcar como já enviado</button><button class="primary-button" data-executar="enviar_fkms" data-confirmacao="ENVIAR" type="button">Enviar FKMs</button></div>
+                  <p class="step-prerequisite" id="envio-orientacao" hidden>Antes de enviar, execute a etapa 2 para gerar as planilhas.</p></div>
                 </article>
                 <article class="workflow-step" id="etapa-retornos">
                   <div class="step-number">4</div><div class="step-content"><div class="step-heading"><div><h4>Acompanhar e validar retornos</h4><p id="retornos-resumo">Lendo auditoria…</p></div><span class="step-status">Em andamento</span></div>
@@ -118,7 +120,8 @@
                 </article>
                 <article class="workflow-step" id="etapa-arquivar">
                   <div class="step-number">7</div><div class="step-content"><div class="step-heading"><div><h4>Arquivar o mês</h4><p>Move entradas e retornos para o histórico. Use apenas após concluir as validações.</p></div><span class="step-status">Etapa final</span></div>
-                  <div class="step-actions"><button class="danger-button" data-executar="arquivar" data-confirmacao="ARQUIVAR" type="button">Arquivar competência</button></div></div>
+                  <div class="step-actions"><button class="danger-button" data-executar="arquivar" data-confirmacao="ARQUIVAR" type="button">Arquivar competência</button></div>
+                  <p class="step-prerequisite" id="arquivar-orientacao" hidden></p></div>
                 </article>
               </div>
             </section>

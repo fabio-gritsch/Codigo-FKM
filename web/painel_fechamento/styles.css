@@ -334,6 +334,7 @@ main { width: min(1440px, calc(100% - 44px)); margin: 0 auto; padding: 36px 0 64
 .step-actions { min-height: 42px; margin-top: 11px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; color: var(--muted); font-size: 11px; }
 .step-actions > span:first-child { margin-right: auto; }
 .step-actions button { min-height: 36px; font-size: 11px; }
+.step-prerequisite { margin: 8px 0 0; padding: 9px 12px; border-radius: 8px; color: #735018; background: #fff5df; font-size: 11px; line-height: 1.45; }
 .run-panel { position: sticky; top: 104px; }
 .run-dot { width: 10px; height: 10px; border-radius: 50%; background: #bbb7b2; }
 .run-dot.active { background: var(--amber); box-shadow: 0 0 0 5px var(--amber-soft); animation: pulse 1.3s infinite; }
@@ -372,6 +373,8 @@ main { width: min(1440px, calc(100% - 44px)); margin: 0 auto; padding: 36px 0 64
 }
 .primary-button { border: 1px solid var(--brand); color: white; background: var(--brand); }
 .primary-button:hover { border-color: var(--brand-dark); background: var(--brand-dark); }
+.primary-button:disabled, .danger-button:disabled { opacity: .45; cursor: not-allowed; }
+.primary-button:disabled:hover { border-color: var(--brand); background: var(--brand); }
 .secondary-button { border: 1px solid var(--line); color: var(--ink); background: white; }
 .secondary-button:hover { border-color: #ccc5bf; background: #f8f6f4; }
 .secondary-button:disabled { opacity: .45; cursor: not-allowed; }
@@ -379,6 +382,7 @@ main { width: min(1440px, calc(100% - 44px)); margin: 0 auto; padding: 36px 0 64
 .ghost-button:hover { color: var(--ink); background: #f1efec; }
 .danger-button { margin-right: auto; border: 1px solid #efc8ce; color: var(--red); background: var(--red-soft); }
 .danger-button:hover { color: white; border-color: var(--red); background: var(--red); }
+.danger-button:disabled:hover { color: var(--red); border-color: #efc8ce; background: var(--red-soft); }
 
 .contact-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 24px; }
 .contact-metrics article { min-width: 0; padding: 18px 20px; border: 1px solid var(--line); border-radius: 16px; background: white; }

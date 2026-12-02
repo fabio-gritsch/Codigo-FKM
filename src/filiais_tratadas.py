@@ -121,21 +121,6 @@ EXCECOES_FORCADAS = {
     "UCB4H75": "GRITSCH - RIA",     # Agosto/2026 - JOAO (3/4)
     "SFK1E50": "GRITSCH - RIA",     # Agosto/2026 - LEANDRO (Toco)
     "TAI9A24": "GRITSCH - RIA",     # Agosto/2026 - GUILHERME (Strada Alegrete - Envelopamento)
-
-    "TBK1J46": "GRITSCH - SÃO (BASE)",
-    "UCF3E98": "GRITSCH - SÃO (BASE)",
-    "UCB6D90": "GRITSCH - SÃO (BASE)",
-
-    "SFD2H38": "GRITSCH - RVD",
-    "SEP6E26": "GRITSCH - RVD",
-    "SFM3H54": "GRITSCH - CWB (BASE)",
-    "TBW9G12": "GRITSCH - CXJ",
-    "TAJ3D96": "GRITSCH - POA",
-    "SFM3H49":  "GRITSCH - CXJ",
-    "SFD2H37": "GRITSCH - CXJ",
-    "RHQ4D38": "GRITSCH - CWB (BASE)",
-    "SDP3I31": "GRITSCH - CWB (BASE)",
-    "SFI4G87": "GRITSCH - CWB (BASE)",
 }
 
 # Placas excluídas da frota (sinistrados, indenizados, baixados, veículos para venda / desmobilizados)
