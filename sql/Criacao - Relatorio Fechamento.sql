@@ -4,17 +4,33 @@ VIEW referencia.dbo.torre_vw_FechamentoManutencao (SQL Server / Bluefleet)
 Fonte da planilha "Manutencao MMAA.xlsx" (src/extrair_dados_bluefleet.py) e da
 manutenção da Torre (src/torre_dados.py).
 
-Este arquivo é a cópia da view em produção, lida do banco em 02/12/2026 com
-OBJECT_DEFINITION, mais a Correção 1 abaixo. A versão anterior deste arquivo era
-um script antigo, diferente da view real: tinha #UsuariosFiliais e listas
-manuais de placa (PET, CXJ, PMW) e não tinha a regra da MATRIZ. Ela continua no
-histórico do git (commit 249983c).
+Este arquivo é a cópia exata da view em produção, lida do banco em 02/12/2026 com
+OBJECT_DEFINITION, já com as duas correções abaixo. A versão anterior deste
+arquivo era um script antigo, diferente da view real: tinha #UsuariosFiliais e
+listas manuais de placa (PET, CXJ, PMW) e não tinha a regra da MATRIZ. Ela
+continua no histórico do git (commit 249983c).
 
-Ao alterar a view no banco, atualize este arquivo junto. Para conferir se os
-dois ainda batem:
+Correções aplicadas no banco em 02/12/2026. São as duas linhas "LIKE 'REFER%'"
+do CASE da FILIAL, logo depois da regra de VEÍCULOS VENDIDOS:
+1. WHEN b.MovFilialDestino LIKE 'REFER%': veículo movimentado para uma
+   REFERÊNCIA fica na REFERÊNCIA, e o filtro final (FILIAL LIKE 'GRITSCH -%')
+   o tira do FKM. Precisa vir antes da regra da MATRIZ: sem isso, veículo
+   cadastrado na MATRIZ ou na CWB (DIR) e operando numa REFERÊNCIA era cobrado
+   da Gritsch (Nov/2026: TAX-1C54, TBD-5E32, TBE-3C56 = R$ 5.373,40).
+2. WHEN b.UnidadeDeFaturamento LIKE 'REFER%': nota faturada numa REFERÊNCIA
+   também sai do FKM, mesmo sem movimentação do veículo
+   (Nov/2026: SEK-8H47 = R$ 2.625,00).
+
+Ao alterar a view no banco, atualize este arquivo junto. Do CREATE em diante,
+ele deve bater linha a linha com o resultado de
     SELECT OBJECT_DEFINITION(OBJECT_ID('referencia.dbo.torre_vw_FechamentoManutencao'));
+trocando CREATE OR ALTER por CREATE. Por isso a explicação fica aqui, e não em
+comentários dentro da view.
 
 Observações:
+- As views torre_vw_kpitorre e torre_vw_FechamentoDiretoria repetem esta
+  regra de FILIAL e receberam as mesmas duas correções em 02/12/2026. Ao
+  mudar a regra aqui, mude lá também. Este repositório não usa nenhuma das duas.
 - A view junta dbo.Veiculos pela PLACA, não pelo IdVeiculo. Em 02/12/2026 havia
   8 placas repetidas em dbo.Veiculos, sem item de manutenção nos últimos 24
   meses. Se uma delas tiver manutenção, os itens saem em dobro.
@@ -180,18 +196,8 @@ DADOS_CALCULADOS AS (
         CASE
             WHEN b.DataVenda IS NOT NULL AND b.DataCriacaoOcorrencia >= b.DataVenda
                 THEN 'VEÍCULOS VENDIDOS'
-            -- Correção 1 (02/12/2026): veículo movimentado para uma REFERÊNCIA fica na
-            -- REFERÊNCIA, e o filtro final (FILIAL LIKE 'GRITSCH -%') o tira do FKM.
-            -- Precisa vir antes da regra da MATRIZ logo abaixo: sem isso, veículo
-            -- cadastrado na MATRIZ ou na CWB (DIR) e operando numa REFERÊNCIA era
-            -- cobrado da MATRIZ (Nov/2026: TAX-1C54, TBD-5E32, TBE-3C56 = R$ 5.373,40).
-            WHEN b.MovFilialDestino LIKE 'REFER%'
-                THEN b.MovFilialDestino
-            -- Correção 2 (DECISÃO PENDENTE): nota faturada numa REFERÊNCIA também sai
-            -- do FKM, mesmo sem movimentação do veículo (Nov/2026: SEK-8H47 = R$ 2.625,00).
-            -- Descomentar aqui e no banco só se essa for a regra de negócio.
-            -- WHEN b.UnidadeDeFaturamento LIKE 'REFER%'
-            --     THEN b.UnidadeDeFaturamento
+            WHEN b.MovFilialDestino LIKE 'REFER%' THEN b.MovFilialDestino
+            WHEN b.UnidadeDeFaturamento LIKE 'REFER%' THEN b.UnidadeDeFaturamento
             WHEN b.FilialOperacional IN ('GRITSCH - MATRIZ','GRITSCH - CWB (DIR)')
                 THEN 'GRITSCH - MATRIZ' 
             WHEN b.UnidadeDeFaturamentoContrato IS NOT NULL
