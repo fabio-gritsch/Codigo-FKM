@@ -39,7 +39,9 @@ from src import config
 from src.enviar_emails import (
     ARQUIVO_EMAILS_FILIAIS,
     PADRAO_EMAIL,
+    arquivos_para_anexar,
     carregar_destinatarios_csv,
+    enviar_email_filial,
     obter_conexao_smtp,
 )
 from src.filial_mapping import (
@@ -1052,6 +1054,44 @@ def _registrar_execucao(etapa, status, detalhe=None):
     _salvar_estado_operacao(dados)
 
 
+def reenviar_fkm_filial(filial):
+    """Reenvia uma filial sem reabrir ou repetir o disparo geral."""
+    with TRAVA_JOB:
+        if JOB_ATUAL and JOB_ATUAL["status"] == "EXECUTANDO":
+            raise FileExistsError("Aguarde a etapa em execução terminar.")
+    estado = _ler_estado_operacao()
+    if estado.get("execucoes", {}).get("enviar_fkms", {}).get("status") != "SUCESSO":
+        raise ValueError("Conclua o envio inicial antes de reenviar uma filial.")
+    contato = next(
+        (item for item in carregar_destinatarios_csv() if item["filial"] == filial),
+        None,
+    )
+    if contato is None:
+        raise ValueError("Filial sem contato de envio cadastrado.")
+    arquivos = arquivos_para_anexar(filial)
+    if not arquivos:
+        raise ValueError("A filial não possui planilhas para reenviar nesta competência.")
+    servidor = obter_conexao_smtp()
+    try:
+        enviado = enviar_email_filial(
+            servidor, filial, contato["nome_exibicao"], contato["responsavel"],
+            ";".join(contato["destinatarios"]), ";".join(contato["cc"]),
+            config.PASTA_PERIODO,
+        )
+    finally:
+        servidor.quit()
+    if not enviado:
+        raise RuntimeError("O envio individual não foi concluído.")
+    estado = _ler_estado_operacao()
+    estado.setdefault("reenvios", []).append({
+        "filial": filial,
+        "enviado_em": datetime.now().astimezone().isoformat(),
+        "anexos": len(arquivos),
+    })
+    _salvar_estado_operacao(estado)
+    return len(arquivos)
+
+
 def _executar_job(etapa, comando):
     global JOB_ATUAL
     try:
@@ -1214,6 +1254,11 @@ def montar_dados_operacao():
             "aptas": cobrancas_pendentes["aptas"],
         },
         "execucoes": estado.get("execucoes", {}),
+        "filiais_envio": [
+            {"filial": item["filial"], "nome": item["nome_exibicao"]}
+            for item in carregar_destinatarios_csv()
+        ],
+        "reenvios": estado.get("reenvios", [])[-20:],
         "cobrancas": estado.get("cobrancas", [])[-20:],
         "artefatos": {
             "pdf_mensal": pdf_mensal.exists(),
@@ -1624,6 +1669,17 @@ class PainelHandler(SimpleHTTPRequestHandler):
                 dados = self._ler_json()
                 job = iniciar_etapa(dados.get("etapa"), dados.get("confirmacao"))
                 self._json(202, {"mensagem": "Etapa iniciada.", "job": job})
+                return
+            if caminho == "/api/operacao/reenviar-filial":
+                dados = self._ler_json()
+                if str(dados.get("confirmacao") or "").strip().upper() != "REENVIAR":
+                    raise ValueError("Confirme o reenvio digitando REENVIAR.")
+                filial = dados.get("filial")
+                anexos = reenviar_fkm_filial(filial)
+                self._json(200, {
+                    "mensagem": f"FKM reenviado para {filial} com {anexos} anexo(s).",
+                    "dados": montar_dados_operacao(),
+                })
                 return
             if caminho == "/api/cobrancas/enviar":
                 dados = self._ler_json()

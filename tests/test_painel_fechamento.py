@@ -248,6 +248,39 @@ def test_etapa_sensivel_exige_palavra_de_confirmacao():
         raise AssertionError("A etapa de envio não exigiu confirmação explícita.")
 
 
+def test_reenvio_individual_preserva_envio_geral_e_registra_filial(tmp_path, monkeypatch):
+    monkeypatch.setattr(painel, "ARQUIVO_ESTADO_OPERACAO", tmp_path / "operacao.json")
+    monkeypatch.setattr(painel, "JOB_ATUAL", None)
+    painel.registrar_envio_externo()
+    contato = {
+        "filial": "GRITSCH - SÃO (BASE)",
+        "nome_exibicao": "São Paulo (Base)",
+        "responsavel": "Gestor",
+        "destinatarios": ["gestor@exemplo.com"],
+        "cc": [],
+    }
+    monkeypatch.setattr(painel, "carregar_destinatarios_csv", lambda: [contato])
+    monkeypatch.setattr(painel, "arquivos_para_anexar", lambda _: [("arquivo.xlsx", "arquivo.xlsx")])
+    chamadas = []
+
+    class SmtpFalso:
+        def quit(self):
+            chamadas.append("quit")
+
+    monkeypatch.setattr(painel, "obter_conexao_smtp", SmtpFalso)
+    monkeypatch.setattr(
+        painel, "enviar_email_filial",
+        lambda _, filial, *args: chamadas.append(filial) or True,
+    )
+
+    assert painel.reenviar_fkm_filial("GRITSCH - SÃO (BASE)") == 1
+    estado = painel._ler_estado_operacao()
+    assert chamadas == ["GRITSCH - SÃO (BASE)", "quit"]
+    assert estado["execucoes"]["enviar_fkms"]["status"] == "SUCESSO"
+    assert estado["reenvios"][0]["filial"] == "GRITSCH - SÃO (BASE)"
+    assert estado["reenvios"][0]["anexos"] == 1
+
+
 def test_estado_operacao_e_isolado_por_periodo(tmp_path, monkeypatch):
     arquivo = tmp_path / "operacao.json"
     monkeypatch.setattr(painel, "ARQUIVO_ESTADO_OPERACAO", arquivo)

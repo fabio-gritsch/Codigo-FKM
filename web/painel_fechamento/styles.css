@@ -335,6 +335,7 @@ main { width: min(1440px, calc(100% - 44px)); margin: 0 auto; padding: 36px 0 64
 .step-actions { min-height: 42px; margin-top: 11px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; color: var(--muted); font-size: 11px; }
 .step-actions > span:first-child { margin-right: auto; }
 .step-actions button { min-height: 36px; font-size: 11px; }
+.step-actions select { min-height: 36px; max-width: 220px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: white; }
 .step-prerequisite { margin: 8px 0 0; padding: 9px 12px; border-radius: 8px; color: #735018; background: #fff5df; font-size: 11px; line-height: 1.45; }
 .run-panel { position: sticky; top: 104px; }
 .run-dot { width: 10px; height: 10px; border-radius: 50%; background: #bbb7b2; }
@@ -588,6 +589,7 @@ summary { cursor: pointer; color: var(--brand); font-size: 12px; font-weight: 75
   .step-actions { align-items: stretch; flex-direction: column; }
   .step-actions > span:first-child { margin: 0; }
   .step-actions button { width: 100%; }
+  .step-actions select { width: 100%; max-width: none; }
   .channel-picker { grid-template-columns: 1fr; }
   .contact-actions { width: 100%; }
   .contact-actions button { flex: 1; }

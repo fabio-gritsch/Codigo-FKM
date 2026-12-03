@@ -616,6 +616,14 @@ function renderOperacao() {
   $("#op-progress-label").textContent = `${concluidas} de 7 concluídas`;
   const jobAtivo = dados.job?.status === "EXECUTANDO";
   $("#marcar-envio-externo").disabled = jobAtivo;
+  const seletorReenvio = $("#reenvio-filial");
+  const filialSelecionada = seletorReenvio.value;
+  seletorReenvio.innerHTML = '<option value="">Selecione a filial</option>' +
+    (dados.filiais_envio || []).map((item) => `<option value="${escapeHtml(item.filial)}">${escapeHtml(item.nome)}</option>`).join("");
+  seletorReenvio.value = filialSelecionada;
+  $("#reenvio-controles").hidden = !envioConcluido;
+  seletorReenvio.disabled = jobAtivo;
+  $("#reenviar-filial").disabled = jobAtivo || !seletorReenvio.value;
   document.querySelectorAll("[data-executar]").forEach((botao) => {
     let bloqueado = jobAtivo;
     if (botao.dataset.executar === "fechamento") bloqueado ||= !ex.revisadas_em;
@@ -733,6 +741,29 @@ async function alternarEnvioExterno() {
     renderOperacao();
     mostrarToast(retorno.mensagem);
   } catch (erro) { mostrarToast(erro.message); }
+}
+
+async function reenviarFilial() {
+  const seletor = $("#reenvio-filial");
+  const filial = seletor.value;
+  if (!filial) return;
+  const nome = seletor.selectedOptions[0].textContent;
+  const confirmacao = window.prompt(
+    `Reenviar somente o FKM de ${nome} com os anexos desta competência? Digite REENVIAR para confirmar:`,
+  );
+  if (confirmacao === null) return;
+  const botao = $("#reenviar-filial");
+  botao.disabled = true;
+  try {
+    const retorno = await postJson("/api/operacao/reenviar-filial", { filial, confirmacao });
+    estado.operacaoDados = retorno.dados;
+    renderOperacao();
+    mostrarToast(retorno.mensagem);
+  } catch (erro) {
+    mostrarToast(erro.message);
+  } finally {
+    botao.disabled = false;
+  }
 }
 
 async function abrirCobrancas() {
@@ -1073,6 +1104,10 @@ $("#busca-custos").addEventListener("input", renderCustos);
 $("#custos-todas").addEventListener("click", () => { estado.custosFilial = null; renderCustos(); });
 $("#confirmar-excecoes").addEventListener("click", marcarExcecoes);
 $("#marcar-envio-externo").addEventListener("click", alternarEnvioExterno);
+$("#reenvio-filial").addEventListener("change", () => {
+  $("#reenviar-filial").disabled = !$("#reenvio-filial").value;
+});
+$("#reenviar-filial").addEventListener("click", reenviarFilial);
 document.querySelectorAll("[data-executar]").forEach((botao) => botao.addEventListener("click", () => executarEtapa(botao)));
 document.querySelectorAll("[data-ir]").forEach((botao) => botao.addEventListener("click", () => mudarPagina(botao.dataset.ir)));
 $("#abrir-cobrancas").addEventListener("click", abrirCobrancas);

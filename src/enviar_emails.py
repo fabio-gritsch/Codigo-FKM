@@ -97,6 +97,9 @@ def carregar_destinatarios_csv(caminho=ARQUIVO_EMAILS_FILIAIS):
 
 
 def obter_conexao_smtp():
+    # O painel pode continuar aberto quando o .env muda. Releia os dados de
+    # SMTP antes de cada conexao para nao herdar o host antigo do processo pai.
+    load_dotenv(os.path.join(config.PROJECT_ROOT, ".env"), override=True)
     host = os.getenv("SMTP_HOST")
     port = os.getenv("SMTP_PORT", "587")
     user = os.getenv("SMTP_USER")
@@ -212,10 +215,9 @@ def enviar_email_filial(server, filial_folder_name, nome_exibicao, responsavel, 
             part = MIMEBase("application", "octet-stream")
             part.set_payload(attachment.read())
             encoders.encode_base64(part)
-            part.add_header(
-                "Content-Disposition",
-                f"attachment; filename= {arq}",
-            )
+            # Passe o nome como parametro: o email codifica acentos conforme
+            # RFC 2231. Codificar a linha inteira esconde o anexo do leitor.
+            part.add_header("Content-Disposition", "attachment", filename=arq)
             msg.attach(part)
 
     # Todos os e-mails (To + Cc) para o SMTP

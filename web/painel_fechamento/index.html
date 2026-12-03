@@ -104,6 +104,7 @@
                 <article class="workflow-step" id="etapa-enviar_fkms">
                   <div class="step-number">3</div><div class="step-content"><div class="step-heading"><div><h4>Enviar planilhas</h4><p>Dispara os arquivos gerados aos contatos cadastrados. Esta ação envia e-mails reais.</p></div><span class="step-status">Pendente</span></div>
                   <div class="step-actions"><span id="envio-resumo">Ainda não registrado nesta competência</span><button class="secondary-button" id="marcar-envio-externo" type="button">Marcar como já enviado</button><button class="primary-button" data-executar="enviar_fkms" data-confirmacao="ENVIAR" type="button">Enviar FKMs</button></div>
+                  <div class="step-actions" id="reenvio-controles" hidden><span>Corrigir um envio sem repetir as demais filiais</span><select id="reenvio-filial" aria-label="Filial para reenvio"><option value="">Selecione a filial</option></select><button class="secondary-button" id="reenviar-filial" type="button">Reenviar filial</button></div>
                   <p class="step-prerequisite" id="envio-orientacao" hidden>Antes de enviar, execute a etapa 2 para gerar as planilhas.</p></div>
                 </article>
                 <article class="workflow-step" id="etapa-retornos">
