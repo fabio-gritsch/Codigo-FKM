@@ -271,7 +271,7 @@ function abrirDrawer(chave) {
   if (filial.status === "AGUARDANDO") {
     corpo += filial.origem_conjunta
       ? `<section class="detail-section"><h3>Aguardando retorno conjunto</h3><p>O FKM de ${escapeHtml(filial.origem_conjunta_nome)} cobre esta filial. Não é necessário receber um arquivo separado.</p></section>`
-      : `<section class="detail-section"><h3>Retorno ainda não recebido</h3><p>Assim que o arquivo .xls for colocado em dados/retornados, clique em Atualizar e ele aparecerá aqui.</p></section>`;
+      : `<section class="detail-section"><h3>Retorno ainda não recebido</h3><p>Assim que o arquivo .xls ou .xlsx for colocado em dados/retornados, clique em Atualizar e ele aparecerá aqui.</p></section>`;
   } else if (filial.status === "APROVADO") {
     corpo += `<section class="detail-section"><h3>Arquivo aprovado</h3><p>A auditoria não encontrou divergências que impeçam o fechamento.</p><div class="file-meta"><span>${escapeHtml(filial.arquivo)}</span><span>${dataHoraCompleta(filial.modificado_em)}</span></div></section>`;
   } else {

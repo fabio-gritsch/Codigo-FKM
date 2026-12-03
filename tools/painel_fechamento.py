@@ -476,7 +476,10 @@ def montar_dados_custos(chave=None):
     custos_arquivos = sorted(
         [*pasta.glob("*/Combustivel*.xlsx"), *pasta.glob("*/Manutencao*.xlsx")]
     )
-    arquivos_fkm = sorted(pasta.rglob("*.xls")) if not custos_arquivos and pasta.is_dir() else []
+    arquivos_fkm = (
+        [Path(caminho) for caminho in auditoria.listar_arquivos_retorno(str(pasta))]
+        if not custos_arquivos and pasta.is_dir() else []
+    )
     if not custos_arquivos and not arquivos_fkm:
         return {"periodo": nome_periodo, "chave": chave, "disponivel": False,
                 "motivo": "Não há planilhas de custo disponíveis para esta competência.",

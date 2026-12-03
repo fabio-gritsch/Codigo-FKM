@@ -7,8 +7,10 @@ Detecta placas digitadas incorretamente, valores divergentes de combustível/Arl
 import argparse
 import os
 import glob
+import re
 import sys
 import unicodedata
+from pathlib import Path
 import pandas as pd
 import numpy as np
 from src import config
@@ -1110,19 +1112,26 @@ def _corresponde_filial(resultado, filtro):
 
 
 def listar_arquivos_retorno(pasta_retorno=None):
-    """Lista somente FKMs válidos para auditoria, na ordem de processamento."""
+    """Lista retornos .xls/.xlsx sem confundir arquivos gerados no histórico."""
     pasta_retorno = pasta_retorno or os.path.join(
         config.PROJECT_ROOT, "dados", "retornados"
     )
-    if not os.path.isdir(pasta_retorno):
+    pasta = Path(pasta_retorno)
+    if not pasta.is_dir():
         return []
+    no_historico = "historico" in (parte.casefold() for parte in pasta.parts)
     return sorted(
-        a
-        for a in glob.glob(os.path.join(pasta_retorno, "**", "*.xls"), recursive=True)
-        if "Zone.Identifier" not in a
-        and not os.path.basename(a).startswith("~$")
-        and not os.path.basename(a).startswith(".")
-        and not a.endswith(".bak")
+        str(arquivo)
+        for arquivo in pasta.rglob("*")
+        if arquivo.is_file()
+        and arquivo.suffix.lower() in {".xls", ".xlsx"}
+        and "Zone.Identifier" not in arquivo.name
+        and not arquivo.name.startswith(("~$", "."))
+        and (
+            not no_historico
+            or arquivo.suffix.lower() == ".xls"
+            or re.search(r"(?<![A-Z0-9])FKM(?![A-Z0-9])", arquivo.stem, re.I)
+        )
     )
 
 
@@ -1190,11 +1199,11 @@ def main(filial=None, detalhado=False):
         print("Crie esta pasta e insira os FKMs enviados pelas filiais para auditoria.")
         return
         
-    # Buscar apenas arquivos .xls (formato antigo do Excel, não .xlsx)
+    # Os retornos podem ser salvos em qualquer um dos dois formatos do Excel.
     arquivos = listar_arquivos_retorno(pasta_retorno)
     
     if not arquivos:
-        print(f"⚠️  Nenhum arquivo FKM (.xls) localizado na pasta dados/retornados/.")
+        print(f"⚠️  Nenhum arquivo FKM (.xls ou .xlsx) localizado na pasta dados/retornados/.")
         # Mesmo sem nada para auditar, vale dizer de quem se espera retorno —
         # é a pergunta que se faz no começo do mês, antes do primeiro FKM chegar.
         esperadas = _filiais_esperadas()
