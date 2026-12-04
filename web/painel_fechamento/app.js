@@ -590,6 +590,8 @@ function renderOperacao() {
   $("#marcar-envio-externo").textContent = envioConcluido ? "Reabrir etapa" : "Marcar como já enviado";
   const botaoEnviar = document.querySelector('[data-executar="enviar_fkms"]');
   botaoEnviar.hidden = envioConcluido;
+  $("#envio-reprocessado").hidden = !(envioConcluido && fechamento?.status === "SUCESSO" &&
+    Date.parse(fechamento.finalizado_em) > Date.parse(envio.finalizado_em));
   $("#envio-orientacao").hidden = saidaPronta || envioConcluido;
 
   const a = dados.auditoria;

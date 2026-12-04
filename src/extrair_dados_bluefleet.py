@@ -100,12 +100,13 @@ def extrair_manutencao(mes_nome, ano):
     SELECT * 
     FROM [referencia].[dbo].[torre_vw_FechamentoManutencao]
     WHERE DataCriacao >= '{data_inicio}' AND DataCriacao < '{data_fim}'
-    ORDER BY DataCriacao DESC;
     """
 
     try:
         conn = obter_conexao_bluefleet()
+        conn.timeout = int(os.getenv("BLUEFLEET_QUERY_TIMEOUT", "180"))
         print("   Conectado ao Bluefleet.")
+        print(f"   Consultando manutenção (limite: {conn.timeout} segundos)...")
 
         import warnings
 
@@ -123,16 +124,19 @@ def extrair_manutencao(mes_nome, ano):
                 colunas = [desc[0] for desc in cursor.description]
                 linhas = cursor.fetchall()
                 df = pd.DataFrame.from_records(linhas, columns=colunas)
+                if "DataCriacao" in df.columns:
+                    df.sort_values("DataCriacao", ascending=False, kind="stable", inplace=True, ignore_index=True)
             else:
                 df = pd.DataFrame()
-
-        conn.close()
 
         print(f"✅ Extração de Manutenção concluída. {len(df)} registros encontrados.")
         return df
     except Exception as e:
         print(f"❌ Erro ao extrair Manutenção do banco: {e}")
         return None
+    finally:
+        if "conn" in locals():
+            conn.close()
 
 
 def extrair_frota():
@@ -174,6 +178,7 @@ def extrair_frota():
     """
     try:
         conn = obter_conexao_bluefleet()
+        conn.timeout = int(os.getenv("BLUEFLEET_QUERY_TIMEOUT", "180"))
         print("   Conectado ao Bluefleet.")
 
         import warnings
@@ -181,8 +186,6 @@ def extrair_frota():
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
             df = pd.read_sql(query, conn)
-
-        conn.close()
 
         if "Placa" in df.columns:
             df["Placa"] = df["Placa"].astype(str).str.replace("-", "", regex=False).str.strip().str.upper()
@@ -198,6 +201,9 @@ def extrair_frota():
     except Exception as e:
         print(f"❌ Erro ao extrair Frota do banco: {e}")
         return None
+    finally:
+        if "conn" in locals():
+            conn.close()
 
 
 def extrair_combustivel(mes_nome, ano):
@@ -264,31 +270,30 @@ def main():
     # Criar diretório de entrada caso não exista
     os.makedirs(config.DIRETORIO_ENTRADA, exist_ok=True)
 
-    # 1. Extrair Manutenção
+    # Consulte todas as fontes antes de substituir qualquer planilha de entrada.
+    # Uma falha no banco precisa interromper o fechamento, sem reaproveitar
+    # silenciosamente um arquivo do processamento anterior.
     df_manutencao = extrair_manutencao(config.MES, int(config.ANO))
-    if df_manutencao is not None and not df_manutencao.empty:
-        print(f"📝 Salvando {os.path.basename(arquivo_manutencao)}...")
-        df_manutencao.to_excel(arquivo_manutencao, index=False, engine="openpyxl")
-        print("   Salvo com sucesso!")
-
-    # 2. Extrair Frota
+    if df_manutencao is None or df_manutencao.empty:
+        raise RuntimeError("Extração de manutenção falhou ou veio vazia; fechamento interrompido.")
     df_frota = extrair_frota()
-    if df_frota is not None and not df_frota.empty:
-        print(f"📝 Salvando {os.path.basename(arquivo_frota)}...")
-        df_frota.to_excel(arquivo_frota, index=False, engine="openpyxl")
-        print("   Salvo com sucesso!")
-
-    # 3. Extrair Combustível
+    if df_frota is None or df_frota.empty:
+        raise RuntimeError("Extração da frota falhou ou veio vazia; fechamento interrompido.")
     df_combustivel = extrair_combustivel(config.MES, int(config.ANO))
-    if df_combustivel is not None and not df_combustivel.empty:
-        print(f"📝 Salvando {os.path.basename(arquivo_combustivel)}...")
-        # Remover colunas auxiliares que não fazem parte do relatório final antes de salvar
-        if "Status" in df_combustivel.columns:
-            df_combustivel = df_combustivel.drop(columns=["Status"])
-        if "Servico" in df_combustivel.columns:
-            df_combustivel = df_combustivel.drop(columns=["Servico"])
-        df_combustivel.to_excel(arquivo_combustivel, index=False, engine="openpyxl")
-        print("   Salvo com sucesso!")
+    if df_combustivel is None or df_combustivel.empty:
+        raise RuntimeError("Extração de combustível falhou ou veio vazia; fechamento interrompido.")
+
+    print(f"📝 Salvando {os.path.basename(arquivo_manutencao)}...")
+    df_manutencao.to_excel(arquivo_manutencao, index=False, engine="openpyxl")
+    print("   Salvo com sucesso!")
+    print(f"📝 Salvando {os.path.basename(arquivo_frota)}...")
+    df_frota.to_excel(arquivo_frota, index=False, engine="openpyxl")
+    print("   Salvo com sucesso!")
+    print(f"📝 Salvando {os.path.basename(arquivo_combustivel)}...")
+    # Campos técnicos do DW não fazem parte da planilha de combustível.
+    df_combustivel = df_combustivel.drop(columns=["Status", "Servico"], errors="ignore")
+    df_combustivel.to_excel(arquivo_combustivel, index=False, engine="openpyxl")
+    print("   Salvo com sucesso!")
 
     print("\n" + "=" * 80)
     print("🎉 PROCESSO DE EXTRAÇÃO FINALIZADO!")
