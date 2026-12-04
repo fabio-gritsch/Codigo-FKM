@@ -331,7 +331,7 @@ def test_virada_de_mes_abre_novo_estado(tmp_path, monkeypatch):
     assert "enviar_fkms" not in novo_estado["execucoes"]
 
 
-def test_executor_forca_utf8_e_saida_sem_buffer(monkeypatch):
+def test_executor_forca_utf8_e_saida_sem_buffer(tmp_path, monkeypatch):
     capturado = {}
 
     class ProcessoFalso:
@@ -346,6 +346,7 @@ def test_executor_forca_utf8_e_saida_sem_buffer(monkeypatch):
         return ProcessoFalso()
 
     monkeypatch.setattr(painel.subprocess, "Popen", popen_falso)
+    monkeypatch.setattr(painel, "ARQUIVO_ESTADO_OPERACAO", tmp_path / "operacao.json")
     monkeypatch.setattr(painel, "_registrar_execucao", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         painel,
@@ -359,6 +360,31 @@ def test_executor_forca_utf8_e_saida_sem_buffer(monkeypatch):
     assert capturado["env"]["PYTHONUTF8"] == "1"
     assert capturado["env"]["PYTHONUNBUFFERED"] == "1"
     assert capturado["encoding"] == "utf-8"
+    assert painel._ler_estado_operacao()["ultimo_job"]["log"] == ["linha de teste"]
+
+
+def test_status_job_recupera_execucao_concluida_sem_auditoria(tmp_path, monkeypatch):
+    monkeypatch.setattr(painel, "ARQUIVO_ESTADO_OPERACAO", tmp_path / "operacao.json")
+    monkeypatch.setattr(painel, "JOB_ATUAL", None)
+    painel._salvar_estado_operacao({
+        "periodo": painel.config.PASTA_PERIODO,
+        "execucoes": {"fechamento": {
+            "status": "SUCESSO",
+            "finalizado_em": "2026-12-04T11:50:05-03:00",
+            "detalhe": None,
+            "origem": "PAINEL",
+        }},
+    })
+    monkeypatch.setattr(
+        painel, "obter_dados_painel",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("auditoria chamada")),
+    )
+
+    status = painel.montar_status_job()
+
+    assert status["job"]["status"] == "SUCESSO"
+    assert status["job"]["titulo"] == "Processar fechamento"
+    assert status["job"]["log"]
 
 
 def test_tolerancia_bertuzo_aprova_cgr_apenas_no_retrato_web(monkeypatch):

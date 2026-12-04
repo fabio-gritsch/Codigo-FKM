@@ -394,7 +394,7 @@ function mudarPagina(pagina) {
   history.replaceState(null, "", `#${estado.pagina}`);
   if (estado.pagina === "contatos" && !estado.contatosDados) carregarContatos();
   if (estado.pagina === "fechamento" && !estado.dados) carregarDados();
-  if (estado.pagina === "operacao" && !estado.operacaoDados) carregarOperacao();
+  if (estado.pagina === "operacao") carregarOperacao(true);
   if (estado.pagina === "custos" && !estado.custosDados) carregarCustos();
   if (estado.pagina === "manutencao" && !estado.manutencaoDados) carregarManutencao();
 }
@@ -661,6 +661,29 @@ function renderJob(job) {
   log.scrollTop = log.scrollHeight;
 }
 
+function agendarAcompanhamentoJob(atraso = 1200) {
+  clearTimeout(estado.jobTimer);
+  estado.jobTimer = setTimeout(atualizarJob, atraso);
+}
+
+async function atualizarJob() {
+  try {
+    const resposta = await fetch(`/api/operacao/job?t=${Date.now()}`, { cache: "no-store" });
+    const dados = await resposta.json();
+    if (!resposta.ok) throw new Error(dados.erro || "Erro ao consultar o processo");
+    if (estado.operacaoDados) {
+      estado.operacaoDados.job = dados.job;
+      estado.operacaoDados.execucoes = dados.execucoes;
+    }
+    renderJob(dados.job);
+    if (dados.job?.status === "EXECUTANDO") agendarAcompanhamentoJob();
+    else await carregarOperacao(true);
+  } catch (erro) {
+    $("#job-meta").textContent = "Conexão com o painel interrompida. Tentando reconectar…";
+    agendarAcompanhamentoJob(3000);
+  }
+}
+
 async function carregarOperacao(silencioso = false) {
   try {
     const resposta = await fetch(`/api/operacao?t=${Date.now()}`, { cache: "no-store" });
@@ -669,11 +692,13 @@ async function carregarOperacao(silencioso = false) {
     estado.operacaoDados = dados;
     renderOperacao();
     clearTimeout(estado.jobTimer);
-    if (dados.job?.status === "EXECUTANDO") {
-      estado.jobTimer = setTimeout(() => carregarOperacao(true), 1200);
-    }
+    if (dados.job?.status === "EXECUTANDO") agendarAcompanhamentoJob();
   } catch (erro) {
     if (!silencioso) mostrarToast(erro.message);
+    if (estado.pagina === "operacao") {
+      $("#job-meta").textContent = "Conexão com o painel interrompida. Tentando reconectar…";
+      agendarAcompanhamentoJob(3000);
+    }
   }
 }
 
@@ -712,7 +737,7 @@ async function executarEtapa(botao) {
       renderOperacao();
     }
     mostrarToast(retorno.mensagem);
-    await carregarOperacao(true);
+    agendarAcompanhamentoJob(0);
   } catch (erro) {
     mostrarToast(erro.message);
   } finally {
@@ -1176,6 +1201,9 @@ document.addEventListener("keydown", (evento) => {
     fecharEditorContato();
     fecharCobrancas();
   }
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && estado.pagina === "operacao") carregarOperacao(true);
 });
 
 mudarPagina(["#operacao", "#fechamento", "#contatos", "#custos", "#manutencao"].includes(location.hash) ? location.hash.slice(1) : "operacao");

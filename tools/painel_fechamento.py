@@ -1147,6 +1147,10 @@ def _executar_job(etapa, comando):
                 "finalizado_em": datetime.now().astimezone().isoformat(),
             }
         )
+        retrato = {**JOB_ATUAL, "log": list(JOB_ATUAL["log"])}
+    estado = _ler_estado_operacao()
+    estado["ultimo_job"] = retrato
+    _salvar_estado_operacao(estado)
 
 
 def iniciar_etapa(etapa, confirmacao=None):
@@ -1220,6 +1224,31 @@ def obter_job_atual():
         return retorno
 
 
+def montar_status_job(estado=None):
+    """Andamento leve para o terminal do painel, sem recalcular a auditoria."""
+    estado = estado if estado is not None else _ler_estado_operacao()
+    job = obter_job_atual() or estado.get("ultimo_job")
+    if not job:
+        execucoes = estado.get("execucoes", {})
+        concluidas = [
+            (etapa, registro) for etapa, registro in execucoes.items()
+            if registro.get("finalizado_em")
+        ]
+        if concluidas:
+            etapa, registro = max(concluidas, key=lambda item: item[1]["finalizado_em"])
+            job = {
+                "etapa": etapa,
+                "titulo": ETAPAS_EXECUTAVEIS.get(etapa, {}).get("titulo", etapa),
+                "status": registro["status"],
+                "iniciado_em": None,
+                "finalizado_em": registro["finalizado_em"],
+                "pid": None,
+                "log": [registro.get("detalhe") or "Execução concluída. O log da sessão anterior não está disponível."],
+                "detalhe": registro.get("detalhe"),
+            }
+    return {"job": job, "execucoes": estado.get("execucoes", {})}
+
+
 def _contagens_excecoes():
     from src import excecoes_custos, filiais_tratadas
 
@@ -1268,7 +1297,7 @@ def montar_dados_operacao():
             "pdf_torre": pdf_torre.exists(),
             "arquivado": historico.is_dir() and any(historico.iterdir()),
         },
-        "job": obter_job_atual(),
+        "job": montar_status_job(estado)["job"],
         "chat_configurado": bool(os.getenv("GOOGLE_CHAT_WEBHOOK_URL")),
     }
 
@@ -1625,6 +1654,12 @@ class PainelHandler(SimpleHTTPRequestHandler):
         if caminho == "/api/operacao":
             try:
                 self._json(200, montar_dados_operacao())
+            except Exception as erro:
+                self._erro_api(erro)
+            return
+        if caminho == "/api/operacao/job":
+            try:
+                self._json(200, montar_status_job())
             except Exception as erro:
                 self._erro_api(erro)
             return
