@@ -301,6 +301,50 @@ def _rotulo_natureza(valor):
     return texto.upper()
 
 
+def _erros_resumo_mes(livro, df_fkm, mes_ano_fkm):
+    """Confere o quadro por modelo com o total do Resumo do mês."""
+    aba = next(
+        (nome for nome in livro.sheet_names
+         if nome.strip().casefold() == f"resumo {mes_ano_fkm}".casefold()),
+        None,
+    )
+    if aba is None:
+        return []
+    resumo = livro.parse(aba, header=None)
+    if resumo.shape[0] < 63 or resumo.shape[1] < 9:
+        return []
+
+    def numero(valor):
+        convertido = pd.to_numeric(valor, errors="coerce")
+        return float(convertido) if pd.notna(convertido) else 0.0
+
+    total = [numero(resumo.iat[22, coluna]) for coluna in (3, 5, 8)]
+    quadro = [
+        sum(numero(valor) for valor in resumo.iloc[48:62, coluna])
+        for coluna in (3, 4, 6)
+    ]
+    diferencas = [round(a - b, 2) for a, b in zip(total, quadro)]
+    if abs(diferencas[0]) <= 0.5 and all(abs(valor) <= 0.05 for valor in diferencas[1:]):
+        return []
+
+    auxiliares_vazias = []
+    if df_fkm.shape[1] > 31:
+        for indice, linha in df_fkm.iterrows():
+            placa = str(linha.iloc[2]).strip() if pd.notna(linha.iloc[2]) else ""
+            grupo = linha.iloc[1]
+            if len(placa) == 7 and placa.isalnum() and pd.notna(grupo) and pd.isna(linha.iloc[31]):
+                auxiliares_vazias.append(f"AF{indice + 1} ({placa})")
+    detalhe = (
+        " Células auxiliares vazias: " + ", ".join(auxiliares_vazias) + "."
+        if auxiliares_vazias else " Confira as fórmulas do quadro por modelo."
+    )
+    return [
+        f"{aba}: quadro por modelo difere do total geral em "
+        f"{diferencas[0]:.0f} km, R$ {diferencas[1]:.2f} de combustível e "
+        f"R$ {diferencas[2]:.2f} de manutenção/Arla.{detalhe}"
+    ]
+
+
 def auditar_arquivo(caminho_fkm, mes_ano_fkm):
     erros = []
     avisos = []
@@ -360,6 +404,10 @@ def auditar_arquivo(caminho_fkm, mes_ano_fkm):
         df_raw = xl.parse(sheet_name, header=None)
     except Exception as e:
         return None, [f"Erro crítico ao ler aba '{sheet_name}': {e}"], avisos, valores_corretos
+
+    erros_resumo = _erros_resumo_mes(xl, df_raw, mes_ano_fkm)
+    erros.extend(erros_resumo)
+    valores_corretos["outros"].extend(erros_resumo)
         
     # 2. Ler metadata da filial (Normalmente na Linha 1, Coluna 5)
     branch_name_raw = None
