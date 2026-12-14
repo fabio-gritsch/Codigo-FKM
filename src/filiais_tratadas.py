@@ -131,10 +131,14 @@ EXCECOES_FORCADAS = {
     "SFI8F38": "GRITSCH - MATRIZ",
     "SEL1F32": "GRITSCH - MATRIZ",
     "RHL1D81": "GRITSCH - MATRIZ",
+    "TAN9C60": "GRITSCH - MATRIZ",
     "BDU5G86": "GRITSCH - POA",
     "SDV8E52": "GRITSCH - CWB (BASE)",
     "SFD9G27": "GRITSCH - CWB (BASE)",
     "RHL3E04": "GRITSCH - BLN",
+
+    "TAJ3D96": "GRITSCH - RIA",
+    "SFD2H37": "GRITSCH - RIA",
 }
 
 # Placas excluídas da frota (sinistrados, indenizados, baixados, veículos para venda / desmobilizados)

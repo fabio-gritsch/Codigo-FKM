@@ -280,6 +280,83 @@ SITUACOES_INATIVAS = {
 # só fallback para arquivos antigos que ainda não tenham essa coluna.
 _COLUNAS_NATUREZA = ("Natureza_Correta", "Natureza", "NaturezaFinanceira")
 
+# A nova conferência começa no próximo FKM. Os retornos de 2026 já fechados
+# continuam com o resultado da validação que receberam na época.
+_PRIMEIRA_COMPETENCIA_NATUREZA = (2026, 12)
+_COLUNA_POR_NATUREZA = {
+    "03.02": "Lataria e Pintura",
+    "03.03": "Manutenção em Geral",
+    "03.05": "Rodas / Pneus",
+}
+
+
+def _conferencia_natureza_ativa(mes_ano_fkm):
+    """Ativa as novas travas a partir de dezembro de 2026 (MMAA)."""
+    if not re.fullmatch(r"\d{4}", str(mes_ano_fkm)):
+        return False
+    mes = int(mes_ano_fkm[:2])
+    ano = 2000 + int(mes_ano_fkm[2:])
+    return 1 <= mes <= 12 and (ano, mes) >= _PRIMEIRA_COMPETENCIA_NATUREZA
+
+
+def _placas_esperadas_no_fkm(frota_plates, df_manut, mes_ano_fkm, df_comb=None):
+    """Inclui placas com despesa oficial, mesmo fora da frota ativa do mês."""
+    esperadas = set(frota_plates)
+    if _conferencia_natureza_ativa(mes_ano_fkm):
+        for fonte in (df_manut, df_comb):
+            if fonte is not None and "Placa_Clean" in fonte:
+                esperadas.update(
+                    placa for placa in fonte["Placa_Clean"]
+                    if re.fullmatch(r"[A-Z]{3}[0-9][A-Z0-9][0-9]{2}", placa)
+                )
+    return esperadas
+
+
+def _erros_natureza_manutencao(df_fkm, df_manut):
+    """Aponta trocas entre Lataria, Manutenção e Pneus quando o total bate.
+
+    Só usa Natureza_Correta. Uma natureza não identificada ou um total já
+    divergente deixa a placa com a conferência de total existente, evitando
+    atribuir uma diferença à coluna errada sem evidência suficiente.
+    """
+    if "Natureza_Correta" not in df_manut.columns or df_manut.empty:
+        return []
+
+    oficial = df_manut[["Placa_Clean", "Natureza_Correta", "ValorTotal"]].copy()
+    oficial["ValorTotal"] = pd.to_numeric(oficial["ValorTotal"], errors="coerce").fillna(0)
+    oficial["codigo"] = oficial["Natureza_Correta"].astype(str).str.extract(
+        r"^\s*(03\.(?:02|03|05))\b", expand=False
+    )
+    sem_natureza = set(oficial.loc[oficial["codigo"].isna(), "Placa_Clean"])
+    totais = oficial.groupby(["Placa_Clean", "codigo"])["ValorTotal"].sum()
+    placas_com_natureza = set(totais.index.get_level_values(0))
+    mensagens = []
+
+    for _, linha in df_fkm.iterrows():
+        placa = linha["Placa_Clean"]
+        if placa in sem_natureza or placa not in placas_com_natureza:
+            continue
+        esperado = totais.loc[placa]
+        declarado = {
+            coluna: float(linha[coluna]) for coluna in _COLUNA_POR_NATUREZA.values()
+        }
+        if abs(sum(declarado.values()) - float(esperado.sum())) > 1.0:
+            continue
+        diferencas = []
+        for codigo, coluna in _COLUNA_POR_NATUREZA.items():
+            valor_oficial = float(esperado.get(codigo, 0))
+            if abs(declarado[coluna] - valor_oficial) > 1.0:
+                diferencas.append(
+                    f"{coluna}: FKM {_brl(declarado[coluna])}, "
+                    f"oficial {_brl(valor_oficial)}"
+                )
+        if diferencas:
+            mensagens.append(
+                f"Natureza da manutenção Placa {placa}: o total confere, "
+                f"mas as colunas divergem. {'; '.join(diferencas)}."
+            )
+    return mensagens
+
 
 def _coluna_natureza(df):
     """Nome da coluna de natureza a usar, na ordem de confiabilidade."""
@@ -549,7 +626,7 @@ def auditar_arquivo(caminho_fkm, mes_ano_fkm):
     fkm_plates = set(df_fkm["Placa_Clean"])
     frota_plates = set(df_frota[df_frota["Placa_Clean"] != "TOTAL DE VEÍCULOS"]["Placa_Clean"])
     
-    missing_in_fkm = frota_plates - fkm_plates
+    missing_in_fkm = _placas_esperadas_no_fkm(frota_plates, df_manut, mes_ano_fkm, df_comb) - fkm_plates
     extra_in_fkm = fkm_plates - frota_plates
     
     if missing_in_fkm:
@@ -608,8 +685,12 @@ def auditar_arquivo(caminho_fkm, mes_ano_fkm):
             })
 
             if has_costs:
+                origem_placa = (
+                    "pertence à frota oficial e possui custos registrados"
+                    if miss in frota_plates else "tem custos oficiais, mesmo fora da frota ativa"
+                )
                 erros.append(
-                    f"Veículo omisso no FKM: A placa '{miss}' pertence à frota oficial e possui custos registrados "
+                    f"Veículo omisso no FKM: A placa '{miss}' {origem_placa} "
                     f"(L: {c_info['litros']:.2f}L, V: R$ {c_info['valor']:.2f}, Arla: R$ {c_info['arla']:.2f}, OS: R$ {m_val:.2f}), "
                     f"mas foi omitida da planilha pelo gerente."
                 )
@@ -920,6 +1001,11 @@ def auditar_arquivo(caminho_fkm, mes_ano_fkm):
                     "detalhe_oficial": detalhe_oficial_str,
                 })
                 erros.append(f"Manutenção Placa {placa}: Valor preenchido MENOR que o oficial! Preenchido: R$ {r['Only_Manut_FKM']:.2f} [{detalhe_fkm_str}] | Oficial: R$ {r['Manut_Source_Total']:.2f}{sufixo_oficial} (Dif: R$ {diff_manut:.2f})")
+
+    if _conferencia_natureza_ativa(mes_ano_fkm):
+        erros_natureza = _erros_natureza_manutencao(df_fkm, df_manut)
+        erros.extend(erros_natureza)
+        valores_corretos["outros"].extend(erros_natureza)
             
     # --- D. Validação de Quilometragem (KM) ---
     if not df_comb.empty:
