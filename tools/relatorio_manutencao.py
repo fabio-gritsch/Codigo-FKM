@@ -78,11 +78,11 @@ def _manutencoes(chave):
         registros = []
         nome_aba = f"fkm {mes:02d}{ano % 100:02d}"
         for arquivo in arquivos_xls:
-            livro = pd.ExcelFile(arquivo)
-            aba = next((nome for nome in livro.sheet_names if nome.casefold().strip() == nome_aba), None)
-            if not aba:
-                continue
-            dados = pd.read_excel(livro, sheet_name=aba, header=None)
+            with pd.ExcelFile(arquivo) as livro:
+                aba = next((nome for nome in livro.sheet_names if nome.casefold().strip() == nome_aba), None)
+                if not aba:
+                    continue
+                dados = pd.read_excel(livro, sheet_name=aba, header=None)
             nome_filial = str(dados.iat[1, 5]).strip() if dados.shape[0] > 1 and dados.shape[1] > 5 else ""
             filial_oficial = (canonizar_filial_excecao(MAPA_FILIAIS_NOME_PASTA.get(nome_filial))
                               or identificar_filial_fkm(arquivo.name))

@@ -156,9 +156,9 @@ def _ler_combustivel_oficial(caminho_comb):
     # a aba de índice 0 (padrão do pd.read_excel) nem sempre é "Dados Brutos".
     if not os.path.exists(caminho_comb):
         return pd.DataFrame(columns=COLUNAS_COMB_PADRAO)
-    xl = pd.ExcelFile(caminho_comb)
-    sheet = "Dados Brutos" if "Dados Brutos" in xl.sheet_names else xl.sheet_names[0]
-    df = xl.parse(sheet)
+    with pd.ExcelFile(caminho_comb) as xl:
+        sheet = "Dados Brutos" if "Dados Brutos" in xl.sheet_names else xl.sheet_names[0]
+        df = xl.parse(sheet)
     if "Placa" not in df.columns:
         return pd.DataFrame(columns=COLUNAS_COMB_PADRAO)
     return df
@@ -172,10 +172,10 @@ def _compra_direta_info(caminho_comb):
     tiveram compra direta em Julho/2026 sem estar em nenhuma lista fixa)."""
     if not os.path.exists(caminho_comb):
         return False, False
-    xl = pd.ExcelFile(caminho_comb)
-    if NOME_ABA_COMPRA_DIRETA not in xl.sheet_names:
-        return False, False
-    df = xl.parse(NOME_ABA_COMPRA_DIRETA)
+    with pd.ExcelFile(caminho_comb) as xl:
+        if NOME_ABA_COMPRA_DIRETA not in xl.sheet_names:
+            return False, False
+        df = xl.parse(NOME_ABA_COMPRA_DIRETA)
     if "Natureza" not in df.columns:
         return False, False
     natureza = df[df["Natureza"].astype(str).str.upper() != "TOTAL COMPRA DIRETA"]["Natureza"].astype(str).str.upper()
@@ -209,10 +209,10 @@ def resumo_compra_direta_do_mes():
         candidatos = glob.glob(os.path.join(caminho_pasta, "Combustivel - *.xlsx"))
         if not candidatos:
             continue
-        xl = pd.ExcelFile(candidatos[0])
-        if NOME_ABA_COMPRA_DIRETA not in xl.sheet_names:
-            continue
-        df = xl.parse(NOME_ABA_COMPRA_DIRETA)
+        with pd.ExcelFile(candidatos[0]) as xl:
+            if NOME_ABA_COMPRA_DIRETA not in xl.sheet_names:
+                continue
+            df = xl.parse(NOME_ABA_COMPRA_DIRETA)
         if "Natureza" not in df.columns or "Valor" not in df.columns:
             continue
         df = df[df["Natureza"].astype(str).str.upper() != "TOTAL COMPRA DIRETA"]
@@ -480,9 +480,13 @@ def auditar_arquivo(caminho_fkm, mes_ano_fkm):
     try:
         df_raw = xl.parse(sheet_name, header=None)
     except Exception as e:
+        xl.close()
         return None, [f"Erro crítico ao ler aba '{sheet_name}': {e}"], avisos, valores_corretos
 
-    erros_resumo = _erros_resumo_mes(xl, df_raw, mes_ano_fkm)
+    try:
+        erros_resumo = _erros_resumo_mes(xl, df_raw, mes_ano_fkm)
+    finally:
+        xl.close()
     erros.extend(erros_resumo)
     valores_corretos["outros"].extend(erros_resumo)
         

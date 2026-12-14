@@ -7,7 +7,7 @@ Nenhum arquivo existente no destino é sobrescrito.
 from __future__ import annotations
 
 import argparse
-import shutil
+import hashlib
 from pathlib import Path
 
 from src import config
@@ -23,6 +23,21 @@ EXTENSOES_RETORNO = {".xls", ".xlsx", ".csv", ".bak"}
 
 def _dentro_da_raiz(caminho):
     caminho.resolve().relative_to(RAIZ)
+
+
+def _mesmo_conteudo(primeiro, segundo):
+    """Permite retomar uma movimentação interrompida sem perder alterações."""
+    if primeiro.stat().st_size != segundo.stat().st_size:
+        return False
+
+    def resumo(caminho):
+        digest = hashlib.sha256()
+        with caminho.open("rb") as arquivo:
+            for bloco in iter(lambda: arquivo.read(1024 * 1024), b""):
+                digest.update(bloco)
+        return digest.digest()
+
+    return resumo(primeiro) == resumo(segundo)
 
 
 def _pasta_filial(historico_mes, filial, pastas_tratadas=()):
@@ -78,8 +93,10 @@ def planejar():
 
     destinos = set()
     for origem, destino in plano:
-        if destino.exists() or destino in destinos:
-            raise FileExistsError(f"Destino já existe; nenhum arquivo foi movido: {destino}")
+        if destino in destinos:
+            raise FileExistsError(f"Duas origens apontam para o mesmo destino; nenhum arquivo foi movido: {destino}")
+        if destino.exists() and not _mesmo_conteudo(origem, destino):
+            raise FileExistsError(f"Destino contém arquivo diferente; nenhum arquivo foi movido: {destino}")
         destinos.add(destino)
     return plano, origem_tratados
 
@@ -95,20 +112,41 @@ def main(dry_run=False):
     if dry_run:
         print("Prévia concluída; nenhum arquivo foi movido.")
         return
+    pendentes = []
+    movidos = 0
+    copias_iguais = 0
     for origem, destino in plano:
         destino.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(origem), str(destino))
+        try:
+            if destino.exists():
+                # shutil.move pode copiar e falhar ao excluir uma origem aberta.
+                # Só removemos a origem quando a cópia permanece idêntica.
+                if not _mesmo_conteudo(origem, destino):
+                    raise FileExistsError(f"Destino mudou durante o arquivamento: {destino}")
+                origem.unlink()
+                copias_iguais += 1
+            else:
+                # Todos os caminhos estão sob a mesma raiz; rename evita uma
+                # cópia parcial quando o Excel mantém o arquivo aberto.
+                origem.rename(destino)
+                movidos += 1
+        except PermissionError as erro:
+            pendentes.append((origem, erro))
+            print(f"  [PENDENTE] Arquivo em uso: {origem.relative_to(RAIZ)}")
     if origem_tratados.is_dir():
         for pasta in sorted((p for p in origem_tratados.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
             if not any(pasta.iterdir()):
                 pasta.rmdir()
         if not any(origem_tratados.iterdir()):
             origem_tratados.rmdir()
-    print(f"Arquivamento concluído: {len(plano)} arquivo(s).")
+    print(f"Arquivamento: {movidos} movido(s), {copias_iguais} cópia(s) idêntica(s) resolvida(s), {len(pendentes)} pendente(s).")
+    if pendentes:
+        print("Feche os arquivos em uso e execute o arquivamento novamente.")
+        return 1
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="Exibe destinos sem mover arquivos")
     args = parser.parse_args()
-    main(dry_run=args.dry_run)
+    raise SystemExit(main(dry_run=args.dry_run) or 0)

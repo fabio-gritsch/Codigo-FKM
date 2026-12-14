@@ -528,11 +528,11 @@ def montar_dados_custos(chave=None):
             filial = canonizar_filial_excecao(identificar_filial_fkm(arquivo.name))
             if filial not in FILIAIS_VALIDAS:
                 continue
-            livro = pd.ExcelFile(arquivo)
-            aba = next((nome for nome in livro.sheet_names if nome.casefold().strip() == aba_esperada), None)
-            if not aba:
-                continue
-            planilha = pd.read_excel(livro, sheet_name=aba, header=None)
+            with pd.ExcelFile(arquivo) as livro:
+                aba = next((nome for nome in livro.sheet_names if nome.casefold().strip() == aba_esperada), None)
+                if not aba:
+                    continue
+                planilha = pd.read_excel(livro, sheet_name=aba, header=None)
             for linha in planilha.itertuples(index=False, name=None):
                 if len(linha) < 20:
                     continue
