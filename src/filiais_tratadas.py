@@ -128,17 +128,6 @@ EXCECOES_FORCADAS = {
     "TAI9A24": "GRITSCH - RIA",     # Agosto/2026 - GUILHERME (Strada Alegrete - Envelopamento)
     "SFD2H37": "GRITSCH - RIA",
     "TAJ3D96": "GRITSCH - RIA",
-
-    
-
-    "SFI8F38": "GRITSCH - MATRIZ",
-    "SEL1F32": "GRITSCH - MATRIZ",
-    "RHL1D81": "GRITSCH - MATRIZ",
-    "TAN9C60": "GRITSCH - MATRIZ",
-    "BDU5G86": "GRITSCH - POA",
-    "SDV8E52": "GRITSCH - CWB (BASE)",
-    "SFD9G27": "GRITSCH - CWB (BASE)",
-    "RHL3E04": "GRITSCH - BLN",
 }
 
 # Placas excluídas da frota (sinistrados, indenizados, baixados, veículos para venda / desmobilizados)
@@ -151,7 +140,7 @@ EXCECOES_FORCADAS = {
 #
 # Antes de repovoar esta lista, saiba o que ela faz: a placa some da frota que
 # a filial recebe (executar_frota.py), some do relatório de KPIs
-# (frota_mapping.carregar_frota) e, se o gestor declarar mesmo assim, a
+# (frota_mapping.carregar_frota)  e, se o gestor declarar mesmo assim, a
 # auditoria manda remover. Se o veículo voltar a rodar, o custo dele fica sem
 # dono — não aparece em FKM nenhum. Ver item 22 de
 # docs/DEBITO_TECNICO_E_RISCOS.md.

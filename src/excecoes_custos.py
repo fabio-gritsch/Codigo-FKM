@@ -35,7 +35,6 @@ APLICAR_EXCECOES_CUSTOS = True
 # uma pasta de filial nova e o custo some das filiais reais.
 # ATENÇÃO: ZERAR ESTE DICIONÁRIO A CADA NOVO FECHAMENTO MENSAL!
 EXCECOES_COMBUSTIVEL = {
-   "TAN9C60": "GRITSCH - POA" # Retirar quando fechar o FKM de Dezembro/2026
 }
 
 # Exceções exclusivas para MANUTENÇÃO (ajusta a filial de manutenção das placas)
