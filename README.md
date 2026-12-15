@@ -256,6 +256,18 @@ placas daquele mês. A leitura da variação mostra quais filiais e placas eleva
 ou reduziram a manutenção; clicar na placa abre os lançamentos disponíveis. FKMs
 antigos sem dados brutos apresentam o valor consolidado por placa.
 
+Na aba **Manutenção**, as ações de redução de custos vêm da API da Torre de
+Controle (`/api/acoes/painel`), filtradas pela competência escolhida. Configure
+um token de integração no `.env` e reinicie o painel após adicioná-lo:
+
+```dotenv
+TORRE_API_TOKEN=seu_token_de_integracao
+# Opcional: TORRE_URL=http://192.168.0.16
+```
+
+Sem acesso à API, o relatório mantém os custos de manutenção e sinaliza que
+os dados de economia estão indisponíveis.
+
 Em **Cobrar envios**, o painel seleciona apenas filiais esperadas cujo retorno ainda
 não foi encontrado. Filiais sem FKM próprio, a Diretoria (que recebe o FKM mas não
 precisa devolvê-lo) e filiais anexadas ao envio de outra unidade são excluídas

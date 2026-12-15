@@ -126,7 +126,10 @@ EXCECOES_FORCADAS = {
     "UCB4H75": "GRITSCH - RIA",     # Agosto/2026 - JOAO (3/4)
     "SFK1E50": "GRITSCH - RIA",     # Agosto/2026 - LEANDRO (Toco)
     "TAI9A24": "GRITSCH - RIA",     # Agosto/2026 - GUILHERME (Strada Alegrete - Envelopamento)
-    #"SFD2H37": "GRITSCH - RIA", # ATIVAR REGRAS PARA O FKM DE DEZEMBRO!!!!!!!!! NÃO ESQUECER
+    "SFD2H37": "GRITSCH - RIA",
+    "TAJ3D96": "GRITSCH - RIA",
+
+    
 
     "SFI8F38": "GRITSCH - MATRIZ",
     "SEL1F32": "GRITSCH - MATRIZ",
@@ -136,9 +139,6 @@ EXCECOES_FORCADAS = {
     "SDV8E52": "GRITSCH - CWB (BASE)",
     "SFD9G27": "GRITSCH - CWB (BASE)",
     "RHL3E04": "GRITSCH - BLN",
-
-    "TAJ3D96": "GRITSCH - RIA",
-    "SFD2H37": "GRITSCH - RIA",
 }
 
 # Placas excluídas da frota (sinistrados, indenizados, baixados, veículos para venda / desmobilizados)

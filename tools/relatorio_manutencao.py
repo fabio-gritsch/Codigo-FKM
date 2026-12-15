@@ -1,11 +1,15 @@
-"""Dados e PDF de manutenção do fechamento, com ações da planilha de orçamentos."""
+"""Dados e PDF de manutenção do fechamento, com ações da Torre de Controle."""
 
 from __future__ import annotations
 
 import io
+import json
 import math
 import os
 import re
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections import defaultdict
 from datetime import datetime
 from html import escape
@@ -28,10 +32,7 @@ from tools.filial_fkm import identificar_filial_fkm
 
 MESES = ("Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho",
          "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro")
-PLANILHA_ACOES = Path(os.environ.get(
-    "FKM_ACOES_ORCAMENTOS",
-    r"X:\02 - Despesas Mensais\Manutenções\ORCAMENTOS - ACOES.xlsx",
-))
+URL_ACOES = os.environ.get("TORRE_URL", "http://192.168.0.16").rstrip("/") + "/api/acoes/painel"
 
 
 def periodos_disponiveis():
@@ -124,47 +125,66 @@ def _manutencoes(chave):
 
 
 def _acoes(chave):
-    if not PLANILHA_ACOES.is_file():
-        return [], "Planilha de ações da rede indisponível."
-    livro = load_workbook(PLANILHA_ACOES, read_only=True, data_only=True)
+    """Lê as ações da competência pela API usada na página /reducao."""
+    token = os.environ.get("TORRE_API_TOKEN", "").strip()
+    if not token:
+        return [], "Consulta da Torre indisponível: configure TORRE_API_TOKEN no .env.", False
+    consulta = urllib.parse.urlencode({"de": chave, "ate": chave})
+    requisicao = urllib.request.Request(
+        f"{URL_ACOES}?{consulta}", headers={"X-API-Token": token, "Accept": "application/json"}
+    )
     try:
-        if chave not in livro:
-            return [], f"A aba {chave} não existe na planilha de ações."
-        acoes = []
-        for linha in livro[chave].iter_rows(min_row=3, max_col=10, values_only=True):
-            placa, filial, _, servico, tipo, descricao = linha[1:7]
-            if str(descricao or "").strip().casefold() == "total":
-                continue
-            if not any((placa, filial, servico, tipo, descricao)):
-                continue  # inclui a linha de TOTAL da planilha, que não é uma ação
-            original, final = linha[7], linha[8]
-            if original is None or final is None:
-                continue
-            original, final = _valor(original), _valor(final)
-            if original <= 0 or final < 0 or final > original:
-                continue
-            nome_tipo = str(tipo or "Sem classificação")
-            texto = f"{nome_tipo} {descricao or ''}".casefold()
-            adiada = any(termo in texto for termo in (
-                "não autorizado", "nao autorizado", "adiado", "adiada", "venda de veículo",
-                "venda de veiculo", "substituição de veículo", "substituicao de veiculo",
-                "diagnóstico / teste", "diagnostico / teste",
-            ))
-            acoes.append({"placa": str(placa or "—"), "filial": str(filial or "—"),
-                          "servico": str(servico or "—"), "tipo": nome_tipo,
-                          "descricao": str(descricao or ""), "original": original,
-                          "final": final, "diferenca": original - final,
-                          "categoria": "Evitado/adiado" if adiada else "Redução de orçamento"})
-        return acoes, None if acoes else f"Nenhuma ação preenchida na aba {chave}."
-    finally:
-        livro.close()
+        with urllib.request.urlopen(requisicao, timeout=20) as resposta:
+            dados = json.load(resposta)
+    except urllib.error.HTTPError as erro:
+        if erro.code in (401, 403):
+            return [], "Consulta da Torre indisponível: token de integração inválido ou sem acesso a ações.", False
+        return [], f"Consulta da Torre indisponível: API respondeu HTTP {erro.code}.", False
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as erro:
+        return [], f"Consulta da Torre indisponível: {type(erro).__name__}.", False
+
+    if not isinstance(dados, dict) or not isinstance(dados.get("itens"), list):
+        return [], "Consulta da Torre indisponível: formato de resposta inesperado.", False
+    acoes = []
+    for item in dados["itens"]:
+        if not isinstance(item, dict):
+            continue
+        competencia = str(item.get("competencia") or item.get("data_ocorrido") or "")
+        if competencia and not competencia.startswith(chave):
+            continue
+        original, final = item.get("orcamento_original"), item.get("orcamento_final")
+        if original is None or final is None:
+            continue
+        original, final = _valor(original), _valor(final)
+        if original <= 0 or final < 0 or final > original:
+            continue
+        tipo = str(item.get("acao") or "Sem classificação")
+        descricao = str(item.get("descricao") or "")
+        texto = f"{tipo} {descricao}".casefold()
+        adiada = any(termo in texto for termo in (
+            "não autorizado", "nao autorizado", "adiado", "adiada", "venda de veículo",
+            "venda de veiculo", "substituição de veículo", "substituicao de veiculo",
+            "diagnóstico / teste", "diagnostico / teste",
+        ))
+        acoes.append({
+            "placa": str(item.get("placa") or "—"),
+            "filial": str(item.get("filial") or "—"),
+            "servico": str(item.get("pecas_servico") or "—"),
+            "tipo": tipo,
+            "descricao": descricao,
+            "original": original,
+            "final": final,
+            "diferenca": round(original - final, 2),
+            "categoria": "Evitado/adiado" if adiada else "Redução de orçamento",
+        })
+    return acoes, None if acoes else f"Nenhuma ação com orçamento original e final em {chave}.", True
 
 
 def montar_relatorio(chave):
     ano, mes, _ = _periodo(chave)
     lancamentos = _manutencoes(chave)
     origem = lancamentos[0]["origem"]
-    acoes, aviso_acoes = _acoes(chave)
+    acoes, aviso_acoes, acoes_disponiveis = _acoes(chave)
     total = sum(item["valor"] for item in lancamentos)
     por_filial, por_placa = defaultdict(float), defaultdict(float)
     for item in lancamentos:
@@ -197,7 +217,8 @@ def montar_relatorio(chave):
         "fonte_manutencao": ("Dados Brutos das planilhas de manutenção das filiais" if origem == "Dados Brutos"
                              else "FKMs devolvidos e arquivados, manutenção consolidada por placa"),
         "unidade_media": "lançamento" if origem == "Dados Brutos" else "registro de placa",
-        "fonte_acoes": str(PLANILHA_ACOES), "aviso_acoes": aviso_acoes,
+        "fonte_acoes": URL_ACOES, "aviso_acoes": aviso_acoes,
+        "acoes_disponiveis": acoes_disponiveis,
         "total": round(total, 2), "lancamentos": len(lancamentos),
         "placas": len({item["placa"] for item in lancamentos}),
         "preco_medio": round(total / len(lancamentos), 2) if lancamentos else 0,
@@ -318,16 +339,20 @@ def gerar_pdf(dados):
                  p(f"Fonte do custo: {dados['fonte_manutencao']}.", "PequenoFKM"), PageBreak(),
                  p("AÇÕES | CONTROLE DE PREÇO", "PequenoFKM"),
                  p("O que fizemos para reduzir?", "TituloFKM"),
-                 Destaque("Redução de orçamentos", moeda(dados["reducoes"]),
-                          f"{dados['reducoes_count']} ações com orçamento original e final"), Spacer(1, 17)]
+                 Destaque("Redução de orçamentos",
+                          moeda(dados["reducoes"]) if dados["acoes_disponiveis"] else "Sem dados",
+                          (f"{dados['reducoes_count']} ações com orçamento original e final"
+                           if dados["acoes_disponiveis"] else "Consulta à Torre indisponível")),
+                 Spacer(1, 17)]
     reducoes = [x for x in dados["acoes"] if x["categoria"] == "Redução de orçamento"]
     original = sum(x["original"] for x in reducoes)
     if original:
         historia += [Barras([("Antes das ações", original), ("Após as ações", original - dados["reducoes"])],
                             "Orçamentos acompanhados"), Spacer(1, 12)]
-    historia += [p(f"Valor evitado ou adiado: {moeda(dados['evitado_adiado'])}. "
-                   "É mostrado separadamente da redução de orçamento."),
-                 p("Casos que ilustram as ações", "Heading2")]
+    if dados["acoes_disponiveis"]:
+        historia.append(p(f"Valor evitado ou adiado: {moeda(dados['evitado_adiado'])}. "
+                           "É mostrado separadamente da redução de orçamento."))
+    historia.append(p("Casos que ilustram as ações", "Heading2"))
     for acao in reducoes[:4]:
         historia.append(p(f"{acao['placa']} · {acao['filial']} — {acao['tipo']}: {acao['servico']}. "
                           f"Orçamento de {moeda(acao['original'])} para {moeda(acao['final'])}; "
@@ -350,7 +375,7 @@ def gerar_pdf(dados):
                                ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
         historia.append(t)
     historia += [Spacer(1, 12), p(f"Fontes: {dados['fonte_manutencao']}; "
-                                  f"{dados['fonte_acoes']}, aba {dados['periodo']}.", "PequenoFKM")]
+                                  f"{dados['fonte_acoes']}, competência {dados['periodo']}.", "PequenoFKM")]
     def rodape(canvas, documento):
         canvas.setFont("Helvetica", 8)
         canvas.setFillColor(cinza)
